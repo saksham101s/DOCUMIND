@@ -1,0 +1,18 @@
+{
+  "fixture": "fixtures/handbook.txt",
+  "topK": 3,
+  "cases": [
+    { "q": "How many vacation days do employees get?", "expect": "27 days of paid annual leave" },
+    { "q": "What is the hotel cap in big cities?", "expect": "180 euros per night" },
+    { "q": "What is the document code of the security standard?", "expect": "SEC-7781" },
+    { "q": "How heavy a load can the H4 carry?", "expect": "600 kilograms" },
+    { "q": "How long until a robot needs an inspection?", "expect": "every 1,500 operating hours" },
+    { "q": "How fast must the premium tier respond to P1 incidents?", "expect": "1-hour response target" },
+    { "q": "How much is the home office stipend?", "expect": "750 euros" },
+    { "q": "Which course must engineers finish first?", "expect": "RS-101" },
+    { "q": "Where are old batteries recycled?", "expect": "Ghent" },
+    { "q": "Who founded the company?", "expect": "Amara Okafor" },
+    { "q": "What firmware is needed for fleet coordination?", "expect": "firmware version 9.3" },
+    { "q": "What happens to leave I don't use?", "expect": "carried over" }
+  ]
+}
