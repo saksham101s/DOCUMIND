@@ -27,6 +27,23 @@ export function isAllowedFile(filename: string, mimeType: string): boolean {
   return allowed.includes(mimeType) || mimeType === "application/octet-stream";
 }
 
+/**
+ * Check the file's leading bytes match its extension (a renamed binary
+ * shouldn't reach the parsers). TXT: no NUL bytes in the first 8KB.
+ */
+export function hasValidSignature(buffer: Buffer, filename: string): boolean {
+  switch (getExtension(filename)) {
+    case "pdf":
+      return buffer.subarray(0, 1024).includes("%PDF-");
+    case "docx":
+      return buffer.length > 4 && buffer.readUInt32BE(0) === 0x504b0304; // "PK\x03\x04" (zip)
+    case "txt":
+      return !buffer.subarray(0, 8192).includes(0);
+    default:
+      return false;
+  }
+}
+
 /** Extract plain text (and page splits when available) from uploaded bytes. */
 export async function extractText(
   buffer: Buffer,
@@ -85,7 +102,9 @@ async function extractPdf(buffer: Buffer): Promise<ExtractedDocument> {
         null;
 
       return {
-        text: fullText,
+        // Build text from the pages: v2's `text` also contains "-- 1 of N --"
+        // separators, which would make an image-only PDF look like it has text.
+        text: pageParts ? pageParts.join("\n\n").trim() : fullText,
         pages: pageParts,
         pageCount: textResult.total || pageParts?.length || null,
       };

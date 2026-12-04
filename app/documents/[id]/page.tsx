@@ -2,22 +2,28 @@ import { UserButton } from "@clerk/nextjs";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import ChatPanel from "@/components/ChatPanel";
+import { auth } from "@clerk/nextjs/server";
+import { isUuid } from "@/lib/api";
 import { AuthError, requireDbUser } from "@/lib/auth";
 import { queryOne } from "@/lib/db";
 
 type PageProps = { params: Promise<{ id: string }> };
 
 export default async function DocumentChatPage({ params }: PageProps) {
+  const { userId, redirectToSignIn } = await auth();
+  if (!userId) return redirectToSignIn();
+
   let user;
   try {
     user = await requireDbUser();
   } catch (err) {
-    // There is no /sign-in route (Clerk uses modals); real DB errors should surface.
+    // Real DB errors should surface; only auth problems redirect.
     if (err instanceof AuthError) redirect("/");
     throw err;
   }
 
   const { id } = await params;
+  if (!isUuid(id)) notFound();
 
   const document = await queryOne<{
     id: string;
@@ -38,7 +44,7 @@ export default async function DocumentChatPage({ params }: PageProps) {
           <p className="font-display text-xl">Document not ready yet</p>
           <p className="mt-3 text-sm text-muted">
             {document.status === "error"
-              ? "Processing failed for this file. Delete it from your dashboard and try uploading again."
+              ? "Processing failed for this file. Use Retry on your dashboard, or delete it and upload again."
               : "Still indexing — head back to the dashboard and wait for the status to show Ready."}
           </p>
           <Link

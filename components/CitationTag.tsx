@@ -6,6 +6,10 @@ type CitationTagProps = {
   pageNumber: number | null;
   excerpt?: string;
   chunkId?: string;
+  /** Number shown in the answer text, e.g. 2 for "[2]". */
+  index?: number;
+  /** When set, offers a link to open the original file at this page. */
+  documentId?: string;
 };
 
 /** Interactive citation tag pill with source excerpt popover modal. */
@@ -13,12 +17,14 @@ export default function CitationTag({
   pageNumber,
   excerpt,
   chunkId,
+  index,
+  documentId,
 }: CitationTagProps) {
   const [isOpen, setIsOpen] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
 
-  const label =
-    pageNumber != null ? `cited · page ${pageNumber}` : "cited · source";
+  const prefix = index != null ? `[${index}] ` : "";
+  const label = `${prefix}${pageNumber != null ? `page ${pageNumber}` : "source"}`;
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -88,7 +94,19 @@ export default function CitationTag({
             </div>
           )}
 
-          <div className="mt-3 flex justify-end">
+          <div className="mt-3 flex items-center justify-between">
+            {documentId ? (
+              <a
+                href={`/api/documents/${documentId}/file${pageNumber != null ? `?page=${pageNumber}` : ""}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[10px] uppercase font-mono-label text-marker hover:underline"
+              >
+                Open original{pageNumber != null ? ` at page ${pageNumber}` : ""} ↗
+              </a>
+            ) : (
+              <span />
+            )}
             <button
               type="button"
               onClick={() => setIsOpen(false)}

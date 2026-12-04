@@ -1,8 +1,12 @@
 import { UserButton } from "@clerk/nextjs";
+import { auth } from "@clerk/nextjs/server";
 import Link from "next/link";
 import DashboardClient from "@/components/DashboardClient";
 
-export default function DashboardPage() {
+export default async function DashboardPage() {
+  const { userId, redirectToSignIn } = await auth();
+  if (!userId) return redirectToSignIn();
+
   return (
     <main className="min-h-screen bg-ink text-white">
       <header className="border-b border-white/10 bg-ink/90 backdrop-blur">

@@ -1,5 +1,6 @@
 -- DocuMind database schema (PostgreSQL + pgvector)
--- Run against your Railway / Supabase Postgres instance.
+-- Fresh installs: run this file, then `npm run db:migrate` (records migrations as applied).
+-- Existing databases: `npm run db:migrate` only.
 
 CREATE EXTENSION IF NOT EXISTS vector;
 
@@ -28,8 +29,13 @@ CREATE TABLE IF NOT EXISTS document_chunks (
   embedding VECTOR(1024),
   chunk_index INT NOT NULL,
   page_number INT,
+  -- Full-text vector for hybrid (keyword + vector) retrieval.
+  content_tsv tsvector GENERATED ALWAYS AS (to_tsvector('english', content)) STORED,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+CREATE INDEX IF NOT EXISTS document_chunks_content_tsv_idx
+  ON document_chunks USING GIN (content_tsv);
 
 -- Retrieval is always scoped to one document (a few hundred chunks), so an
 -- exact scan via the document_id index is fast and has perfect recall. A global

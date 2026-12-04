@@ -15,7 +15,8 @@ export type DocumentSummary = {
 
 type DocumentCardProps = {
   document: DocumentSummary;
-  onDelete?: () => void;
+  /** Called after a delete or retry so the list can refresh. */
+  onChanged?: () => void;
 };
 
 const STATUS_LABEL: Record<string, string> = {
@@ -25,10 +26,29 @@ const STATUS_LABEL: Record<string, string> = {
   error: "Failed",
 };
 
-export default function DocumentCard({ document, onDelete }: DocumentCardProps) {
+export default function DocumentCard({ document, onChanged }: DocumentCardProps) {
   const router = useRouter();
   const [deleting, setDeleting] = useState(false);
   const [showConfirmDelete, setShowConfirmDelete] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
+
+  const retry = async () => {
+    setRetrying(true);
+    setRetryError(null);
+    try {
+      const res = await fetch(`/api/documents/${document.id}/reprocess`, { method: "POST" });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error ?? "Retry failed.");
+      }
+      onChanged?.();
+    } catch (err) {
+      setRetryError(err instanceof Error ? err.message : "Retry failed.");
+    } finally {
+      setRetrying(false);
+    }
+  };
 
   const isReady = document.status === "ready";
   const isPending =
@@ -47,7 +67,7 @@ export default function DocumentCard({ document, onDelete }: DocumentCardProps) 
         const data = await res.json();
         throw new Error(data.error ?? "Delete failed.");
       }
-      onDelete?.();
+      onChanged?.();
       router.refresh();
     } catch (err) {
       alert(err instanceof Error ? err.message : "Could not delete document.");
@@ -100,6 +120,10 @@ export default function DocumentCard({ document, onDelete }: DocumentCardProps) 
           </p>
         )}
 
+        {retryError && (
+          <p className="mt-2 text-xs text-red-400" role="alert">{retryError}</p>
+        )}
+
         {isPending && (
           <div className="mt-4 flex items-center gap-2 rounded-lg bg-rule/10 p-2.5 text-xs text-rule border border-rule/20">
             <span className="h-2 w-2 rounded-full bg-rule animate-ping"></span>
@@ -113,6 +137,19 @@ export default function DocumentCard({ document, onDelete }: DocumentCardProps) 
           <span className="inline-flex items-center gap-1 font-mono-label text-[11px] font-semibold uppercase text-marker group-hover:translate-x-1 transition-transform">
             Start Q&amp;A Chat →
           </span>
+        ) : document.status === "error" || isStuck(document) ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              retry();
+            }}
+            disabled={retrying}
+            className="rounded-full border border-marker/30 px-3 py-1 font-mono-label text-[11px] uppercase text-marker transition-colors hover:bg-marker/10 disabled:opacity-50 cursor-pointer"
+          >
+            {retrying ? "Retrying…" : "↻ Retry"}
+          </button>
         ) : (
           <span className="font-mono-label text-[11px] uppercase text-muted">
             Processing
@@ -228,4 +265,10 @@ function formatRelativeTime(iso: string): string {
     month: "short",
     day: "numeric",
   });
+}
+
+/** Indexing runs best-effort after the upload response; offer Retry if it seems lost. */
+function isStuck(doc: DocumentSummary): boolean {
+  const pending = doc.status === "queued" || doc.status === "processing";
+  return pending && Date.parse(doc.created_at) < Date.now() - 15 * 60 * 1000;
 }

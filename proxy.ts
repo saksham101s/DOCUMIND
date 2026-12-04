@@ -1,15 +1,12 @@
-import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
+import { clerkMiddleware } from "@clerk/nextjs/server";
 
-const isProtectedRoute = createRouteMatcher([
-  "/dashboard(.*)",
-  "/documents(.*)",
-]);
-
-export default clerkMiddleware(async (auth, req) => {
-  if (isProtectedRoute(req)) {
-    await auth.protect();
-  }
-});
+/**
+ * Clerk session handling only. Auth is enforced where data is accessed
+ * (resource-based checks, as Clerk now recommends instead of route matchers):
+ * - pages: `auth()` + `redirectToSignIn()` (dashboard) / `requireDbUser()` (documents/[id])
+ * - API routes: `requireDbUser()` → 401
+ */
+export default clerkMiddleware();
 
 export const config = {
   matcher: [

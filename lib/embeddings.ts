@@ -1,73 +1,83 @@
-const VOYAGE_API_URL = "https://api.voyageai.com/v1/embeddings";
-const DEFAULT_MODEL = "voyage-3";
+import { fetchWithRetry, UserFacingError } from "./http";
+
+const VOYAGE_BASE = "https://api.voyageai.com/v1";
+const EMBED_MODEL = "voyage-3";
+const RERANK_MODEL = "rerank-2";
 
 export type EmbeddingResult = {
   embedding: number[];
   index: number;
 };
 
-/** Generate embeddings for one or more text inputs via Voyage AI. */
-export async function embedTexts(texts: string[]): Promise<number[][]> {
-  const apiKey = process.env.VOYAGE_API_KEY;
-  if (!apiKey) {
-    throw new Error("VOYAGE_API_KEY is not set");
+function apiKey(): string {
+  const key = process.env.VOYAGE_API_KEY;
+  if (!key) {
+    throw new UserFacingError("The embedding service is not configured (VOYAGE_API_KEY missing).", 503);
   }
-  if (texts.length === 0) return [];
-
-  const response = await fetch(VOYAGE_API_URL, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      input: texts,
-      model: DEFAULT_MODEL,
-      input_type: "document",
-    }),
-  });
-
-  if (!response.ok) {
-    const body = await response.text();
-    throw new Error(`Voyage embedding failed (${response.status}): ${body}`);
-  }
-
-  const json = (await response.json()) as {
-    data: EmbeddingResult[];
-  };
-
-  return json.data
-    .sort((a, b) => a.index - b.index)
-    .map((item) => item.embedding);
+  return key;
 }
 
-/** Embed a single query string (uses query input type for asymmetric retrieval). */
-export async function embedQuery(text: string): Promise<number[]> {
-  const apiKey = process.env.VOYAGE_API_KEY;
-  if (!apiKey) {
-    throw new Error("VOYAGE_API_KEY is not set");
-  }
-
-  const response = await fetch(VOYAGE_API_URL, {
+async function voyage<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  const response = await fetchWithRetry(`${VOYAGE_BASE}${path}`, {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${apiKey}`,
+      Authorization: `Bearer ${apiKey()}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({
-      input: [text],
-      model: DEFAULT_MODEL,
-      input_type: "query",
-    }),
+    body: JSON.stringify(body),
+    signal,
   });
 
   if (!response.ok) {
-    const body = await response.text();
-    throw new Error(`Voyage query embedding failed (${response.status}): ${body}`);
+    const text = await response.text().catch(() => "");
+    console.error(`Voyage ${path} failed (${response.status}): ${text.slice(0, 500)}`);
+    throw new UserFacingError(
+      response.status === 429
+        ? "The embedding service is busy. Try again in a minute."
+        : "The embedding service failed. Try again.",
+      502,
+    );
   }
+  return (await response.json()) as T;
+}
 
-  const json = (await response.json()) as { data: EmbeddingResult[] };
-  return json.data[0]?.embedding ?? [];
+/** Generate embeddings for document chunks. */
+export async function embedTexts(texts: string[]): Promise<number[][]> {
+  if (texts.length === 0) return [];
+  const json = await voyage<{ data: EmbeddingResult[] }>("/embeddings", {
+    input: texts,
+    model: EMBED_MODEL,
+    input_type: "document",
+  });
+  return json.data.sort((a, b) => a.index - b.index).map((item) => item.embedding);
+}
+
+/** Embed a single query string (query input type for asymmetric retrieval). */
+export async function embedQuery(text: string, signal?: AbortSignal): Promise<number[]> {
+  const json = await voyage<{ data: EmbeddingResult[] }>(
+    "/embeddings",
+    { input: [text], model: EMBED_MODEL, input_type: "query" },
+    signal,
+  );
+  const embedding = json.data[0]?.embedding;
+  if (!embedding?.length) throw new UserFacingError("Could not embed your question. Try again.", 502);
+  return embedding;
+}
+
+/** Rerank documents for a query. Returns indices into `documents`, best first. */
+export async function rerank(
+  query: string,
+  documents: string[],
+  topK: number,
+  signal?: AbortSignal,
+): Promise<{ index: number; relevance_score: number }[]> {
+  if (documents.length === 0) return [];
+  const json = await voyage<{ data: { index: number; relevance_score: number }[] }>(
+    "/rerank",
+    { query, documents, model: RERANK_MODEL, top_k: Math.min(topK, documents.length) },
+    signal,
+  );
+  return json.data;
 }
 
 /** Format a number array for pgvector insertion. */

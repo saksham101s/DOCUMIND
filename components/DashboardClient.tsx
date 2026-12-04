@@ -238,7 +238,7 @@ export default function DashboardClient() {
                 <DocumentCard
                   key={doc.id}
                   document={doc}
-                  onDelete={fetchDocuments}
+                  onChanged={fetchDocuments}
                 />
               ))}
             </div>

@@ -10,62 +10,61 @@ export default function UploadDropzone({ onUploaded }: UploadDropzoneProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [progressStage, setProgressStage] = useState<string>("Uploading file...");
+  const [progress, setProgress] = useState(0);
+  const [queueInfo, setQueueInfo] = useState<string>("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const uploadFile = useCallback(
-    async (file: File) => {
-      setError(null);
-      setSelectedFile(file);
-      setUploading(true);
-      setProgressStage("Uploading to storage...");
-
-      // Stage feedback simulation
-      const timer1 = setTimeout(() => {
-        setProgressStage("Extracting document text & pages...");
-      }, 1200);
-
-      const timer2 = setTimeout(() => {
-        setProgressStage("Generating Voyage 1024-dim embeddings & indexing...");
-      }, 2800);
-
-      try {
-        const formData = new FormData();
-        formData.append("file", file);
-
-        const res = await fetch("/api/documents", {
-          method: "POST",
-          body: formData,
-        });
-
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data.error ?? "Upload failed.");
+  /** Upload one file with real byte progress (fetch has no upload progress). */
+  const uploadOne = (file: File) =>
+    new Promise<void>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/documents");
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) setProgress(Math.round((e.loaded / e.total) * 100));
+      };
+      xhr.onload = () => {
+        let data: { error?: string } = {};
+        try {
+          data = JSON.parse(xhr.responseText);
+        } catch {
+          // non-JSON error page
         }
+        if (xhr.status >= 200 && xhr.status < 300) resolve();
+        else reject(new Error(data.error ?? `Upload failed (${xhr.status}).`));
+      };
+      xhr.onerror = () => reject(new Error("Network error during upload. Check your connection."));
+      const formData = new FormData();
+      formData.append("file", file);
+      xhr.send(formData);
+    });
 
-        setSelectedFile(null);
-      } catch (err) {
-        setError(
-          err instanceof Error
-            ? err.message
-            : "Upload failed. Check the file format and try again.",
-        );
-      } finally {
-        clearTimeout(timer1);
-        clearTimeout(timer2);
-        setUploading(false);
-        // Refresh even on failure: a document that failed processing still
-        // exists with status "error" and should show up in the list.
+  const uploadFiles = useCallback(
+    async (files: File[]) => {
+      setError(null);
+      setUploading(true);
+      const failures: string[] = [];
+      for (const [i, file] of files.entries()) {
+        setSelectedFile(file);
+        setProgress(0);
+        setQueueInfo(files.length > 1 ? `File ${i + 1} of ${files.length}` : "");
+        try {
+          await uploadOne(file);
+        } catch (err) {
+          failures.push(`${file.name}: ${err instanceof Error ? err.message : "Upload failed."}`);
+        }
+        // Show the new card (status "queued" → indexing in the background).
         onUploaded();
       }
+      setSelectedFile(null);
+      setUploading(false);
+      if (failures.length) setError(failures.join("\n"));
     },
     [onUploaded],
   );
 
   const handleFiles = (files: FileList | null) => {
-    const file = files?.[0];
-    if (file) uploadFile(file);
+    if (files?.length) uploadFiles(Array.from(files));
   };
 
   const formatFileSize = (bytes: number): string => {
@@ -102,6 +101,7 @@ export default function UploadDropzone({ onUploaded }: UploadDropzoneProps) {
         <input
           ref={inputRef}
           type="file"
+          multiple
           accept=".pdf,.txt,.docx,application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
           className="hidden"
           onChange={(e) => {
@@ -124,8 +124,12 @@ export default function UploadDropzone({ onUploaded }: UploadDropzoneProps) {
                 {selectedFile ? selectedFile.name : "Processing Document"}
               </p>
               <p className="mt-1 font-mono-label text-xs uppercase text-marker tracking-wide">
-                {progressStage}
+                {progress < 100 ? `Uploading… ${progress}%` : "Uploaded — indexing starts in the background"}
+                {queueInfo && ` · ${queueInfo}`}
               </p>
+            </div>
+            <div className="mx-auto h-1.5 w-56 overflow-hidden rounded-full bg-white/10">
+              <div className="h-full bg-marker transition-all" style={{ width: `${progress}%` }} />
             </div>
             {selectedFile && (
               <div className="flex items-center gap-2 text-xs text-muted font-mono-label">
@@ -153,7 +157,7 @@ export default function UploadDropzone({ onUploaded }: UploadDropzoneProps) {
               </svg>
             </div>
             <p className="font-display text-xl text-white">
-              Drop your document here
+              Drop your documents here
             </p>
             <p className="mt-2 text-sm text-muted">
               Supports <span className="text-white font-medium">PDF, TXT, DOCX</span> up to 25MB
@@ -172,7 +176,7 @@ export default function UploadDropzone({ onUploaded }: UploadDropzoneProps) {
           <svg className="w-5 h-5 text-red-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
-          <span className="flex-1">{error}</span>
+          <span className="flex-1 whitespace-pre-line">{error}</span>
           <button
             onClick={() => setError(null)}
             className="font-mono-label text-[10px] uppercase text-red-400 hover:text-red-200"

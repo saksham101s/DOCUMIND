@@ -1,10 +1,15 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { randomUUID } from "crypto";
-import { AuthError, requireDbUser } from "@/lib/auth";
+import { handleApiError } from "@/lib/api";
+import { requireDbUser } from "@/lib/auth";
 import { query, queryOne } from "@/lib/db";
+import { assertCanUpload } from "@/lib/limits";
 import { processDocument } from "@/lib/process-document";
 import { uploadDocumentFile } from "@/lib/storage";
-import { isAllowedFile } from "@/lib/text-extract";
+import { hasValidSignature, isAllowedFile } from "@/lib/text-extract";
+
+/** Indexing runs in after(); give it room (platform permitting). */
+export const maxDuration = 300;
 
 /** Matches the "up to 25MB" promise in UploadDropzone. */
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
@@ -12,60 +17,58 @@ const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 export type DocumentRow = {
   id: string;
   filename: string;
-  file_url: string;
   status: string;
   page_count: number | null;
   error_message: string | null;
   created_at: string;
 };
 
+const DOCUMENT_COLUMNS = "id, filename, status, page_count, error_message, created_at";
+
 export async function GET() {
   try {
     const user = await requireDbUser();
     const documents = await query<DocumentRow>(
-      `SELECT id, filename, file_url, status, page_count, error_message, created_at
-       FROM documents
-       WHERE user_id = $1
-       ORDER BY created_at DESC`,
+      `SELECT ${DOCUMENT_COLUMNS} FROM documents WHERE user_id = $1 ORDER BY created_at DESC`,
       [user.id],
     );
     return NextResponse.json({ documents });
   } catch (err) {
-    return handleError(err);
+    return handleApiError(err, "Could not load documents. Try again.");
   }
 }
 
 export async function POST(request: Request) {
   try {
     const user = await requireDbUser();
+    await assertCanUpload(user.id);
+
     const formData = await request.formData();
     const file = formData.get("file");
 
     if (!file || !(file instanceof File)) {
-      return NextResponse.json(
-        { error: "Choose a PDF, TXT, or DOCX file to upload." },
-        { status: 400 },
-      );
+      return NextResponse.json({ error: "Choose a PDF, TXT, or DOCX file to upload." }, { status: 400 });
     }
-
     if (file.size > MAX_UPLOAD_BYTES) {
-      return NextResponse.json(
-        { error: "That file is larger than 25MB. Upload a smaller file." },
-        { status: 413 },
-      );
+      return NextResponse.json({ error: "That file is larger than 25MB. Upload a smaller file." }, { status: 413 });
+    }
+    if (file.size === 0) {
+      return NextResponse.json({ error: "That file is empty." }, { status: 400 });
+    }
+    if (!isAllowedFile(file.name, file.type)) {
+      return NextResponse.json({ error: "That file type is not supported. Upload a PDF, TXT, or DOCX." }, { status: 400 });
     }
 
-    if (!isAllowedFile(file.name, file.type)) {
+    const buffer = Buffer.from(await file.arrayBuffer());
+    if (!hasValidSignature(buffer, file.name)) {
       return NextResponse.json(
-        { error: "That file type is not supported. Upload a PDF, TXT, or DOCX." },
+        { error: "The file's contents don't match its extension. Upload a real PDF, TXT, or DOCX." },
         { status: 400 },
       );
     }
 
     const documentId = randomUUID();
-    const buffer = Buffer.from(await file.arrayBuffer());
-
-    const fileUrl = await uploadDocumentFile(
+    const storagePath = await uploadDocumentFile(
       user.id,
       documentId,
       file.name,
@@ -73,33 +76,18 @@ export async function POST(request: Request) {
       file.type || "application/octet-stream",
     );
 
-    await query(
-      `INSERT INTO documents (id, user_id, filename, file_url, status)
-       VALUES ($1, $2, $3, $4, 'queued')`,
-      [documentId, user.id, file.name, fileUrl],
-    );
-
-    // Synchronous processing — fine at portfolio scale.
-    await processDocument(documentId, buffer, file.name);
-
     const document = await queryOne<DocumentRow>(
-      `SELECT id, filename, file_url, status, page_count, error_message, created_at
-       FROM documents WHERE id = $1`,
-      [documentId],
+      `INSERT INTO documents (id, user_id, filename, file_url, status)
+       VALUES ($1, $2, $3, $4, 'queued')
+       RETURNING ${DOCUMENT_COLUMNS}`,
+      [documentId, user.id, file.name, storagePath],
     );
 
-    return NextResponse.json({ document }, { status: 201 });
-  } catch (err) {
-    return handleError(err);
-  }
-}
+    // Index after the response is sent; the dashboard polls status.
+    after(() => processDocument(documentId, buffer, file.name));
 
-function handleError(err: unknown) {
-  if (err instanceof AuthError) {
-    return NextResponse.json({ error: err.message }, { status: 401 });
+    return NextResponse.json({ document }, { status: 202 });
+  } catch (err) {
+    return handleApiError(err, "Upload failed. Try again.");
   }
-  console.error(err);
-  const message =
-    err instanceof Error ? err.message : "Something went wrong. Try again.";
-  return NextResponse.json({ error: message }, { status: 500 });
 }

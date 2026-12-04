@@ -1,4 +1,19 @@
-import { Pool, type QueryResultRow } from "pg";
+import fs from "fs";
+import { Pool, type QueryResultRow, type PoolConfig } from "pg";
+
+/**
+ * SSL for cloud hosts. With DATABASE_SSL_CA (PEM text, or a path to a .crt/.pem
+ * file — e.g. Supabase's "SSL certificate" download) the server certificate is
+ * verified. Without it we encrypt but don't verify (Supabase pooler default).
+ */
+function sslConfig(remote: boolean): PoolConfig["ssl"] {
+  const ca = process.env.DATABASE_SSL_CA;
+  if (ca) {
+    const pem = ca.includes("BEGIN CERTIFICATE") ? ca.replace(/\\n/g, "\n") : fs.readFileSync(ca, "utf8");
+    return { ca: pem, rejectUnauthorized: true };
+  }
+  return remote ? { rejectUnauthorized: false } : undefined;
+}
 
 let pool: Pool | null = null;
 
@@ -36,7 +51,7 @@ export function getPool(): Pool {
       const lastAt = connectionString.lastIndexOf("@");
       const userPassPart = connectionString.substring(0, lastAt);
       const hostPart = connectionString.substring(lastAt);
-      
+
       const colonIndex = userPassPart.indexOf(":", userPassPart.indexOf("://") + 3);
       if (colonIndex !== -1) {
         const protocolAndUser = userPassPart.substring(0, colonIndex + 1);
@@ -58,7 +73,7 @@ export function getPool(): Pool {
       connectionString,
       max: 10,
       connectionTimeoutMillis: 10000,
-      ssl: isRemote ? { rejectUnauthorized: false } : undefined,
+      ssl: sslConfig(isRemote),
     });
   }
   return pool;
