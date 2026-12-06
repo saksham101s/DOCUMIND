@@ -3,12 +3,12 @@
 > Written 2026-12-04 after a full code read + live checks. Ordered by priority.
 > Each gap: **what's wrong** → **fix (recommended)** → *alternatives*.
 
-## Status (updated 2026-12-04, branch `feat/openrouter-and-roadmap`)
+## Status (updated 2026-12-06, branch `feat/openrouter-and-roadmap`)
 
 | Item | Status |
 |---|---|
 | 0.1 Supabase | ✅ resumed by owner (auto-pause will recur on free tier) |
-| 0.2 LLM | ✅ switched to **OpenRouter** (Sonnet 5.5, Haiku 5.5 for rewrites, Gemini fallback). ⚠️ account has **$0 credit** |
+| 0.2 LLM | ✅ **OpenRouter free NVIDIA Nemotron models** by default (no credit needed; 50 requests/day free, 1,000/day after $10). Paid models via `OPENROUTER_MODEL` |
 | 0.3 Migration 001 | ✅ applied via new `npm run db:migrate` (+ 002) |
 | 0.4 Vulnerabilities | ✅ Next 16.5.0, lockfile regenerated with npm 11 → `0 vulnerabilities` |
 | 1.1 Sync ingestion | ✅ `after()` + 202; durable queue still an option for serverless |
@@ -22,18 +22,23 @@
 | 1.9 DB TLS | ✅ optional verification via `DATABASE_SSL_CA` (needs owner to add the cert) |
 | 2.1 Memory + rewrite | ✅ |
 | 2.2 Hybrid + rerank | ✅ (migration 002) |
-| 2.3 Newer model | ✅ `anthropic/claude-sonnet-5.5` (configurable) |
+| 2.3 Newer model | ✅ Nemotron 3 Ultra 550B (free); benchmarked against the other 3 free NVIDIA models |
 | 2.4 Native citations | ⏸ not portable over OpenRouter; `[n]` parsing kept (now with ref numbers) |
-| 2.5 OCR | ✅ implemented + extraction bug fixed; ⚠️ live OCR needs ≥$0.50 OpenRouter balance. DOCX page locators: not done |
+| 2.5 OCR | ✅ free: pages rendered locally → vision model (verified live). ✅ DOCX section locators |
 | 2.6 Eval harness | ✅ `npm run eval` |
-| P3 | ✅ viewer link (signed URL #page), multiple chats, Markdown, Stop, real upload progress, multi-file. ⏸ multi-document chat, auto doc summary |
-| P4 | ✅ CI, route tests, `.env.example`, README, deps cleanup, migration runner, `/api/health`. ⏸ Playwright e2e (needs Clerk test user), structured logging, deploy target |
+| P3 | ✅ viewer link, multiple chats, Markdown, Stop, real upload progress, multi-file, **library (multi-document) chat**, **document summaries + suggested questions** |
+| P4 | ✅ CI (+ manual e2e job), route tests, `.env.example`, README, deps cleanup, migration runner, `/api/health` (+ free quota), **Playwright e2e** (passing), **structured logging**, **DEPLOY.md** |
 
 ### Remaining owner actions
-- Add OpenRouter credits (chat works on the tiny free allowance only briefly; OCR needs ≥$0.50).
+- Optional: $10 OpenRouter credit raises free-model limit from 50 to 1,000 requests/day.
 - Add a payment method on Voyage (free tier = 3 requests/min; free tokens still apply).
 - Consider Supabase Pro / Neon to avoid auto-pause.
-- Optional: set `DATABASE_SSL_CA`; add `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` as a GitHub secret for CI.
+- Optional: set `DATABASE_SSL_CA`; add `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` as a GitHub secret for CI
+  (plus the other keys as secrets to run the manual e2e job).
+
+### Not done (deliberately)
+- 2.4 provider-native citations: not portable across OpenRouter models; `[n]` parsing works with all of them.
+- Durable job queue: only needed for serverless + very long PDFs; see `DEPLOY.md`.
 
 ## P0 — Blockers (app cannot do its core job today)
 

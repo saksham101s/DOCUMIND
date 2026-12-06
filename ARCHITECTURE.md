@@ -1,7 +1,7 @@
 # DocuMind — Architecture
 
 > Living document. Update it whenever structure, data flow, or a key decision changes.
-> Last updated: 2026-12-04
+> Last updated: 2026-12-06
 
 ## 1. What it is
 
@@ -31,7 +31,9 @@ each question:
 | DB | Postgres + pgvector via a `pg` Pool (Supabase pooler) | `lib/db.ts`, `db/` |
 | File storage | Supabase Storage, **private** bucket `documents`, via `@supabase/storage-js`. Signed URLs | `lib/storage.ts` |
 | Embeddings + rerank | Voyage AI `voyage-3` (1024-dim) and `rerank-2`, REST with retry | `lib/embeddings.ts` |
-| LLM | **OpenRouter** chat completions (REST + SSE). Default `anthropic/claude-sonnet-5.5`, fast model `anthropic/claude-haiku-5.5`, fallback `google/gemini-3.8-flash` | `lib/llm.ts` |
+| LLM | **OpenRouter** chat completions (REST + SSE). Free NVIDIA defaults: chat `nvidia/nemotron-3-ultra-550b-a55b:free`, fast and vision `nvidia/nemotron-3.5-super-vl:free`, fallback `nvidia/nemotron-3.5-lightning:free`. Reasoning off | `lib/llm.ts` |
+| Logging | JSON lines (`ts`, `level`, `event`, fields), `LOG_LEVEL` | `lib/log.ts` |
+| E2E | Playwright + `@clerk/testing` (testing token, ticket sign-in, dev instance) | `e2e/`, `playwright.config.ts` |
 | Tests | Vitest: `lib/**/*.test.ts` and `app/**/*.test.ts` (offline); `eval/*.eval.ts` (live) | `vitest*.config.ts` |
 | CI | GitHub Actions: tsc, lint, test, audit, build | `.github/workflows/ci.yml` |
 
@@ -49,7 +51,8 @@ app/
   api/documents/[id]/route.ts     GET one · DELETE (storage best-effort, then DB cascade)
   api/documents/[id]/reprocess    POST: atomically re-queue error|ready doc, re-index from stored file
   api/documents/[id]/file         GET: 302 to a signed URL (#page=N)
-  api/documents/[id]/chats        GET: user's chats for the document
+  chat/page.tsx                   Library chat (all ready documents) → <ChatPanel documentId={null}/>
+  api/chats/route.ts              GET: user's chats for ?documentId= or library chats (no param)
   api/chat/route.ts (+ .test.ts)  GET history (latest or ?chatId) · POST question → SSE
   api/health/route.ts             DB + storage reachability, key presence (booleans only)
 components/
@@ -66,17 +69,20 @@ lib/
   text-extract.ts   extension/MIME allow-list, hasValidSignature (magic bytes), extractText
   chunking.ts       ~500 "tokens" (4 chars), 50 overlap, natural breaks, per page when known
   embeddings.ts     embedTexts / embedQuery / rerank (Voyage), toVectorLiteral
-  retrieval.ts      HYBRID_SEARCH_SQL (vector ∪ FTS, RRF k=60) → rerank → top-k
-  llm.ts            OpenRouter: streamGroundedAnswer, rewriteQuery, transcribePdf (OCR), parseCitations
+  retrieval.ts      hybridSearchSql(scope: {documentId}|{userId}) (vector ∪ FTS, RRF k=60) → rerank → top-k
+  llm.ts            OpenRouter: streamGroundedAnswer, rewriteQuery (+needsRewrite), transcribePdf (render → vision OCR),
+                    summarizeDocument, freeQuota, rateLimitMessage, parseCitations
+  log.ts            Structured JSON logger
   process-document.ts  Idempotent ingestion; never throws; error_message is user-safe
   limits.ts         Daily per-user quotas (CHAT_DAILY_LIMIT, UPLOAD_DAILY_LIMIT)
   sse.ts            Browser SSE event parser (used by ChatPanel)
   storage.ts        upload (returns path) / download / signed URL / delete / reachability
 db/
   schema.sql        Fresh-install DDL
-  migrations/       001 retrieval indexes · 002 hybrid search (tsvector + GIN)
+  migrations/       001 retrieval indexes · 002 hybrid search (tsvector + GIN) · 003 summaries + sections
 scripts/migrate.mjs Applies pending migrations, tracked in schema_migrations
-eval/               golden.json + fixtures + retrieval.eval.ts (npm run eval)
+eval/               golden.json, fixtures, retrieval.eval.ts, features.eval.ts (npm run eval)
+e2e/                Playwright specs + Clerk global setup / DB teardown (npm run test:e2e)
 proxy.ts            clerkMiddleware() (session only)
 ```
 
@@ -85,11 +91,12 @@ proxy.ts            clerkMiddleware() (session only)
 ```
 users(id, clerk_user_id UNIQUE, email)
   └─< documents(id, user_id, filename, file_url = storage path, status queued|processing|ready|error,
-  │             page_count, error_message)
+  │             page_count, error_message, summary, suggested_questions JSONB)
         ├─< document_chunks(id, document_id, content, embedding VECTOR(1024), chunk_index, page_number,
-        │                   content_tsv tsvector GENERATED)
-        └─< chats(id, user_id, document_id, title)
-              └─< messages(id, chat_id, role user|assistant, content, citations JSONB[{ref,chunk_id,page_number,excerpt}])
+        │                   section, content_tsv tsvector GENERATED)
+        └─< chats(id, user_id, document_id NULL = library chat, title)
+              └─< messages(id, chat_id, role user|assistant, content,
+                           citations JSONB[{ref,chunk_id,page_number,section?,document_id?,filename?,excerpt}])
 schema_migrations(name, applied_at)
 ```
 
@@ -110,19 +117,27 @@ schema_migrations(name, applied_at)
 3. Store the file at `userId/docId/safeName` and insert the row as `queued`. Return **202** with the row.
 4. `after()` runs `processDocument`:
    - Set `processing` and clear any old chunks.
-   - Extract text. A PDF with no text layer goes to OCR if it's ≤10MB and ≤12 pages.
-   - Chunk, then embed in batches of 32, inserting each batch with one multi-row INSERT.
+   - Extract text. DOCX headings (h1–h3) become sections.
+   - A PDF with no text layer goes to OCR if it's ≤10MB and ≤20 pages. Pages are rendered to PNG
+     locally and sent to the vision model, 4 pages per request.
+   - Chunk per page or section, then embed in batches of 32, inserting each batch with one
+     multi-row INSERT.
    - Set `ready`, or on failure delete the partial chunks and set `error` with a user-safe message.
+   - When ready, one fast-model request writes `summary` and `suggested_questions`. This is
+     best-effort; `DOCUMENT_SUMMARIES=off` skips it.
 5. The dashboard polls until the status is `ready` or `error`. **Retry** calls `/reprocess`.
 
-### Chat (`POST /api/chat`, JSON `{documentId, message, chatId?}`)
+### Chat (`POST /api/chat`, JSON `{documentId?, message, chatId?}`; no documentId means library chat)
 1. Auth, then input validation (UUID check, message ≤4000 chars), the question quota, and a check
    that the document is owned and `ready`.
 2. A `chatId` must belong to the user and the document (404 otherwise). The last 6 messages are loaded
    as history.
-3. `rewriteQuery` (fast model) turns a follow-up into a standalone query. It's skipped when there's
-   no history and falls back to the original question on any error.
-4. `retrieveChunks`: hybrid search, then rerank, keeping the top 5. Zero results return 422.
+3. `rewriteQuery` (fast model) turns a follow-up into a standalone query. It only runs when
+   `needsRewrite` sees a short or referential follow-up, to save free-tier requests, and falls back
+   to the original question on any error.
+4. `retrieveChunks`: hybrid search, then rerank, keeping the top 5. Library chat searches all of the
+   user's ready documents and keeps the top 6, and the excerpts and citations name their document.
+   Zero results return 422.
 5. The SSE stream sends `token {text}` events, then `done {chatId, citations}` or `error {message}`.
    - When the answer completes (or the user stops it), the chat is created if needed, and the
      **user and assistant messages are inserted in one statement**.
@@ -158,8 +173,11 @@ See `.env.example`.
 - `after()` is best-effort: if the server restarts mid-index, the doc stays `processing`. Use
   **Retry**. On serverless with long PDFs, move to a durable queue (Inngest, Trigger.dev, pgmq).
 - Token counts are approximated as 4 chars per token.
-- Chat covers one document at a time. Multi-document chat would need a user-scoped ANN index.
 - Citations come from parsing `[n]` in the answer text, not from provider-native citations
   (OpenRouter has no portable equivalent).
 - DOCX files have no page numbers, so their citations show "source".
-- OCR caps: 10MB and 12 pages. Needs OpenRouter credit (file inputs require at least $0.50 balance).
+- OCR caps: 10MB and 20 pages; it costs 1 LLM request per 4 pages.
+- Free models cap requests at 20 per minute and 50 per day (1,000 after $10 of credit). Daily-cap 429s
+  aren't retried, and users see when the quota resets (00:00 UTC).
+- Library chat runs an exact scan over all of the user's chunks. That's fine for hundreds of documents;
+  beyond that, add an HNSW index with a user filter.

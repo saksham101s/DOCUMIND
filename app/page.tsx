@@ -184,7 +184,7 @@ export default function Home() {
           <div className="mt-12 flex items-center justify-center gap-2 font-mono-label text-[10px] uppercase text-muted border-t border-white/10 pt-8">
             <span>DocuMind</span>
             <span>·</span>
-            <span>RAG Architecture: Next.js + Voyage-3 + pgvector + Claude via OpenRouter</span>
+            <span>RAG Architecture: Next.js + Voyage-3 + pgvector + Nemotron via OpenRouter</span>
           </div>
         </div>
       </footer>

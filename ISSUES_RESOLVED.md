@@ -193,9 +193,41 @@ real upload progress + multi-file; citation → open original at page; `/api/hea
 - **Mitigation:** retries honour `Retry-After`; `VOYAGE_RERANK=off` halves requests per question.
 - **To resolve:** owner adds a payment method in the Voyage dashboard (free 200M tokens still apply).
 
-### ⚠️ OPEN-8 — OpenRouter balance is $0
+### ✅ OPEN-8 — OpenRouter balance is $0 (resolved 2026-12-06 by free NVIDIA models)
 `/api/v1/credits` → `total_credits: 0`. Small chat requests pass on the free allowance; requests with files
 (OCR) require ≥ $0.50. **To resolve:** add credits at openrouter.ai/settings/credits.
+
+## Session — 2026-12-06 (free NVIDIA models + rest of roadmap)
+Verification: tsc ✅ · lint ✅ · tests **50/50** ✅ · build ✅ · audit **0** · **Playwright e2e 2/2** ✅ ·
+live `eval/features.eval.ts` ✅.
+
+### ✅ OPEN-8 — OpenRouter $0 balance → free NVIDIA models
+Benchmarked all four free NVIDIA models on a grounded prompt (all correct, all cited `[1]`; also tested
+refusal-when-absent, prompt-injection, query rewrite). Defaults now Ultra 550B / Super-VL / Lightning with
+`reasoning: {enabled:false}`. Free limits (from OpenRouter docs): 20 req/min, 50 req/day (<$10 credit) or 1,000/day.
+
+### ✅ FIX-21 — OCR required paid credit
+PDF file inputs return 402 "requires at least $0.50 in balance for files" on any model. Now pages are rendered
+to PNG locally (`pdf-parse` `getScreenshot`, `@napi-rs/canvas`) and sent as images (free). Verified live.
+
+### ✅ FIX-22 — Retrying an exhausted daily quota
+`fetchWithRetry` no longer retries 429s with `X-RateLimit-Remaining: 0` and a reset >60s away; users get
+"Today's free AI quota is used up… resets at 00:00 UTC". Mid-stream `finish_reason: "error"` is surfaced.
+
+### ✅ FIX-23 — Query-rewrite heuristic false positive
+Found by a new unit test: "tier-one" tokenized to "one", a referential word → unnecessary LLM call.
+Removed "one/ones" from the word list (covered by the "first/second… one" pattern).
+
+### ✅ FIX-24 — Cold pooler connection timeouts
+Live test hit `Connection terminated due to connection timeout` once (then 1.3s connects). `lib/db.ts` retries
+once only when *connecting* timed out (query never sent → no double execution).
+
+### ✅ Roadmap items completed
+Library (multi-document) chat · ingestion summaries + suggested questions · DOCX section locators ·
+structured JSON logging · DEPLOY.md · Playwright e2e (Clerk testing tokens; manual CI job) · health shows free quota.
+
+### ⚠️ OPEN-7 (unchanged) — Voyage free tier 3 requests/minute
+Still the main limiter (e2e/evals pace for it). Owner: add a payment method.
 
 ## Noted, not changed (low priority / needs decision)
 - ~~Ingestion runs synchronously inside the upload request — long PDFs may time out on serverless hosts.~~ — fixed 2026-12-04.
