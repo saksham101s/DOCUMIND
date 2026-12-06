@@ -2,8 +2,11 @@
 
 DocuMind is a retrieval-augmented generation (RAG) web app. Upload a PDF, DOCX, or TXT file and
 ask questions about it in a streaming chat. Every answer is grounded in the document's own text
-and cites the passages it used. Click a citation to read the excerpt or open the original file at
-that page.
+and cites the passages it used. Click a citation and the reader scrolls to the highlighted passage.
+
+- **Welcome page** at `/` and an **interactive demo** at `/demo` (scripted, no account, no AI calls).
+- **App** (signed in): a sidebar with Home, Ask all documents, Recent chats and your **workspaces**,
+  a ⌘K command palette, and a split reader + chat view for each document.
 
 ## Features
 
@@ -16,6 +19,8 @@ that page.
 - **Runs on free models:** by default it uses OpenRouter's free NVIDIA Nemotron models: Ultra 550B for
   answers, Super-VL for rewrites, summaries and OCR, and Lightning as fallback. Any OpenRouter model can
   be set instead.
+- **Workspaces:** group documents (each lives in exactly one; "General" is the default) and ask one
+  question across a whole workspace.
 - **Library chat:** ask one question across all of your documents. Citations name the document.
 - **Document overviews:** each upload gets a short summary and four suggested questions.
 - **Citation locators:** PDF citations show the page. DOCX citations show the heading section.

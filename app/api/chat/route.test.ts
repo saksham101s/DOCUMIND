@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const DOC = "11111111-1111-4111-8111-111111111111";
 const MY_CHAT = "22222222-2222-4222-8222-222222222222";
 const OTHER_CHAT = "33333333-3333-4333-8333-333333333333";
+const MY_WS = "55555555-5555-4555-8555-555555555555";
+const OTHER_WS = "66666666-6666-4666-8666-666666666666";
 
 const mocks = vi.hoisted(() => ({
   user: { id: "user-1", clerk_user_id: "clerk-1", email: "a@b.c" } as { id: string } | null,
@@ -38,10 +40,13 @@ const { GET, POST } = await import("./route");
 /** queryOne fake: the user owns DOC and MY_CHAT only. */
 function fakeDb() {
   mocks.queryOne.mockImplementation(async (sql: string, params: unknown[]) => {
+    if (sql.includes("JOIN workspaces")) return params[0] === MY_WS && params[1] === "user-1" ? { id: DOC } : null;
     if (sql.includes("FROM documents WHERE user_id")) return mocks.libraryReady ? { id: DOC } : null;
     if (sql.includes("FROM documents")) return params[0] === DOC && params[1] === "user-1" ? { id: DOC } : null;
     if (sql.includes("FROM chats WHERE id"))
-      return params[0] === MY_CHAT && params[1] === DOC && params[2] === "user-1" ? { id: MY_CHAT } : null;
+      return params[0] === MY_CHAT && params[1] === DOC && params[2] === null && params[3] === "user-1"
+        ? { id: MY_CHAT }
+        : null;
     if (sql.includes("INSERT INTO chats")) return { id: "new-chat" };
     return null;
   });
@@ -137,7 +142,7 @@ describe("POST /api/chat — library (all documents)", () => {
     expect(mocks.retrieveChunks).toHaveBeenCalledWith({ userId: "user-1" }, "What do my documents say?", 6, expect.anything());
     expect(mocks.streamGroundedAnswer.mock.calls[0]![0].multiDocument).toBe(true);
     const insertChat = mocks.queryOne.mock.calls.find(([sql]) => String(sql).includes("INSERT INTO chats"));
-    expect(insertChat?.[1]).toEqual(["user-1", null, "What do my documents say?"]);
+    expect(insertChat?.[1]).toEqual(["user-1", null, null, "What do my documents say?"]);
   });
 
   it("404s when the user has no ready documents", async () => {
@@ -150,6 +155,32 @@ describe("POST /api/chat — library (all documents)", () => {
   it("will not continue a document chat as a library chat", async () => {
     const res = await post({ message: "hi", chatId: MY_CHAT });
     expect(res.status).toBe(404);
+  });
+});
+
+describe("POST /api/chat — workspace", () => {
+  it("searches only the workspace and saves a workspace chat", async () => {
+    mocks.streamGroundedAnswer.mockResolvedValue({ content: "Answer [1]", citations: [], aborted: false });
+    const res = await post({ workspaceId: MY_WS, message: "What is in this workspace?" });
+    await res.text();
+    expect(mocks.retrieveChunks).toHaveBeenCalledWith({ workspaceId: MY_WS }, "What is in this workspace?", 6, expect.anything());
+    expect(mocks.streamGroundedAnswer.mock.calls[0]![0].multiDocument).toBe(true);
+    const insertChat = mocks.queryOne.mock.calls.find(([sql]) => String(sql).includes("INSERT INTO chats"));
+    expect(insertChat?.[1]).toEqual(["user-1", null, MY_WS, "What is in this workspace?"]);
+  });
+
+  it("404s on someone else's workspace without searching", async () => {
+    const res = await post({ workspaceId: OTHER_WS, message: "hi" });
+    expect(res.status).toBe(404);
+    expect(mocks.retrieveChunks).not.toHaveBeenCalled();
+  });
+
+  it("400s on a malformed workspaceId", async () => {
+    expect((await post({ workspaceId: "nope", message: "hi" })).status).toBe(400);
+  });
+
+  it("will not continue a document chat as a workspace chat", async () => {
+    expect((await post({ workspaceId: MY_WS, message: "hi", chatId: MY_CHAT })).status).toBe(404);
   });
 });
 

@@ -1,87 +1,102 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { forwardRef, useCallback, useImperativeHandle, useRef, useState } from "react";
+import { UploadIcon } from "@/components/ui/icons";
+
+export type UploadDropzoneHandle = { open: () => void };
 
 type UploadDropzoneProps = {
+  /** Workspace the files go into (defaults to General on the server). */
+  workspaceId?: string;
   onUploaded: () => void;
+  compact?: boolean;
 };
 
-export default function UploadDropzone({ onUploaded }: UploadDropzoneProps) {
+const ACCEPT =
+  ".pdf,.txt,.docx,application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+/** Drag-and-drop / click-to-pick uploader with real byte progress. `open()` is exposed for header buttons. */
+const UploadDropzone = forwardRef<UploadDropzoneHandle, UploadDropzoneProps>(function UploadDropzone(
+  { workspaceId, onUploaded, compact = false },
+  ref,
+) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  const [current, setCurrent] = useState<{ name: string; index: number; total: number } | null>(null);
   const [progress, setProgress] = useState(0);
-  const [queueInfo, setQueueInfo] = useState<string>("");
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  /** Upload one file with real byte progress (fetch has no upload progress). */
-  const uploadOne = (file: File) =>
-    new Promise<void>((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open("POST", "/api/documents");
-      xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable) setProgress(Math.round((e.loaded / e.total) * 100));
-      };
-      xhr.onload = () => {
-        let data: { error?: string } = {};
-        try {
-          data = JSON.parse(xhr.responseText);
-        } catch {
-          // non-JSON error page
-        }
-        if (xhr.status >= 200 && xhr.status < 300) resolve();
-        else reject(new Error(data.error ?? `Upload failed (${xhr.status}).`));
-      };
-      xhr.onerror = () => reject(new Error("Network error during upload. Check your connection."));
-      const formData = new FormData();
-      formData.append("file", file);
-      xhr.send(formData);
-    });
+  useImperativeHandle(ref, () => ({ open: () => inputRef.current?.click() }), []);
+
+  const uploadOne = useCallback(
+    (file: File) =>
+      new Promise<void>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("POST", "/api/documents");
+        xhr.upload.onprogress = (e) => e.lengthComputable && setProgress(Math.round((e.loaded / e.total) * 100));
+        xhr.onload = () => {
+          let data: { error?: string } = {};
+          try {
+            data = JSON.parse(xhr.responseText);
+          } catch {
+            // non-JSON error page
+          }
+          if (xhr.status >= 200 && xhr.status < 300) resolve();
+          else reject(new Error(data.error ?? `Upload failed (${xhr.status}).`));
+        };
+        xhr.onerror = () => reject(new Error("Network error during upload. Check your connection."));
+        const form = new FormData();
+        form.append("file", file);
+        if (workspaceId) form.append("workspaceId", workspaceId);
+        xhr.send(form);
+      }),
+    [workspaceId],
+  );
 
   const uploadFiles = useCallback(
     async (files: File[]) => {
       setError(null);
-      setUploading(true);
       const failures: string[] = [];
       for (const [i, file] of files.entries()) {
-        setSelectedFile(file);
+        setCurrent({ name: file.name, index: i + 1, total: files.length });
         setProgress(0);
-        setQueueInfo(files.length > 1 ? `File ${i + 1} of ${files.length}` : "");
         try {
           await uploadOne(file);
         } catch (err) {
           failures.push(`${file.name}: ${err instanceof Error ? err.message : "Upload failed."}`);
         }
-        // Show the new card (status "queued" → indexing in the background).
         onUploaded();
       }
-      setSelectedFile(null);
-      setUploading(false);
+      setCurrent(null);
       if (failures.length) setError(failures.join("\n"));
     },
-    [onUploaded],
+    [onUploaded, uploadOne],
   );
 
   const handleFiles = (files: FileList | null) => {
-    if (files?.length) uploadFiles(Array.from(files));
-  };
-
-  const formatFileSize = (bytes: number): string => {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    if (files?.length && !current) uploadFiles(Array.from(files));
   };
 
   return (
-    <div className="space-y-3">
+    <div>
+      <input
+        ref={inputRef}
+        type="file"
+        multiple
+        accept={ACCEPT}
+        className="hidden"
+        data-testid="file-input"
+        onChange={(e) => {
+          handleFiles(e.target.files);
+          e.target.value = "";
+        }}
+      />
       <div
         role="button"
         tabIndex={0}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") inputRef.current?.click();
-        }}
-        onClick={() => !uploading && inputRef.current?.click()}
+        aria-label="Upload documents"
+        onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && inputRef.current?.click()}
+        onClick={() => !current && inputRef.current?.click()}
         onDragOver={(e) => {
           e.preventDefault();
           setDragging(true);
@@ -90,101 +105,53 @@ export default function UploadDropzone({ onUploaded }: UploadDropzoneProps) {
         onDrop={(e) => {
           e.preventDefault();
           setDragging(false);
-          if (!uploading) handleFiles(e.dataTransfer.files);
+          handleFiles(e.dataTransfer.files);
         }}
-        className={`group relative overflow-hidden cursor-pointer rounded-2xl border-2 border-dashed p-8 sm:p-10 text-center transition-all duration-200 ${
-          dragging
-            ? "border-marker bg-marker/10 shadow-[0_0_30px_rgba(215,242,109,0.15)] scale-[1.01]"
-            : "border-white/15 bg-ink-soft/40 hover:border-marker/40 hover:bg-ink-soft/80"
-        } ${uploading ? "pointer-events-none opacity-80" : ""}`}
+        className={`relative cursor-pointer overflow-hidden rounded-xl border border-dashed text-center transition-colors duration-150 ${
+          compact ? "px-4 py-4" : "px-6 py-9"
+        } ${dragging ? "border-fg-2 bg-surface-2" : "border-line bg-surface/50 hover:border-fg-3 hover:bg-surface"} ${
+          current ? "pointer-events-none" : ""
+        }`}
       >
-        <input
-          ref={inputRef}
-          type="file"
-          multiple
-          accept=".pdf,.txt,.docx,application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-          className="hidden"
-          onChange={(e) => {
-            handleFiles(e.target.files);
-            // Reset so picking the same file again (e.g. after an error) re-fires onChange.
-            e.target.value = "";
-          }}
-        />
-
-        {uploading ? (
-          <div className="flex flex-col items-center justify-center py-2 space-y-4">
-            <div className="relative flex items-center justify-center">
-              <div className="h-12 w-12 rounded-full border-2 border-marker/20 border-t-marker animate-spin"></div>
-              <div className="absolute font-mono-label text-[9px] uppercase text-marker font-bold">
-                RAG
-              </div>
+        {current ? (
+          <div className="mx-auto max-w-sm">
+            <p className="truncate text-[13px] text-fg">{current.name}</p>
+            <p className="mt-1 text-[12px] text-fg-3">
+              {progress < 100 ? `Uploading… ${progress}%` : "Uploaded. Indexing in the background…"}
+              {current.total > 1 && ` · ${current.index} of ${current.total}`}
+            </p>
+            <div className="mx-auto mt-3 h-1 w-full overflow-hidden rounded-full bg-surface-3">
+              <div className="h-full rounded-full bg-fg transition-[width] duration-200" style={{ width: `${progress}%` }} />
             </div>
-            <div>
-              <p className="font-display text-lg text-white">
-                {selectedFile ? selectedFile.name : "Processing Document"}
-              </p>
-              <p className="mt-1 font-mono-label text-xs uppercase text-marker tracking-wide">
-                {progress < 100 ? `Uploading… ${progress}%` : "Uploaded — indexing starts in the background"}
-                {queueInfo && ` · ${queueInfo}`}
-              </p>
-            </div>
-            <div className="mx-auto h-1.5 w-56 overflow-hidden rounded-full bg-white/10">
-              <div className="h-full bg-marker transition-all" style={{ width: `${progress}%` }} />
-            </div>
-            {selectedFile && (
-              <div className="flex items-center gap-2 text-xs text-muted font-mono-label">
-                <span>{formatFileSize(selectedFile.size)}</span>
-                <span>•</span>
-                <span className="uppercase">{selectedFile.name.split('.').pop()}</span>
-              </div>
-            )}
           </div>
         ) : (
-          <div className="flex flex-col items-center justify-center">
-            <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-white/5 border border-white/10 group-hover:scale-110 group-hover:border-marker/40 transition-all">
-              <svg
-                className="h-7 w-7 text-marker"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth="1.5"
-                  d="M7 16a4 4 0 01-.88-7.903A5 5 0 0115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"
-                />
-              </svg>
-            </div>
-            <p className="font-display text-xl text-white">
-              Drop your documents here
-            </p>
-            <p className="mt-2 text-sm text-muted">
-              Supports <span className="text-white font-medium">PDF, TXT, DOCX</span> up to 25MB
-            </p>
-            <div className="mt-4 flex items-center gap-2">
-              <span className="rounded-full bg-marker/10 px-3 py-1 font-mono-label text-[10px] uppercase text-marker border border-marker/20">
-                Automatic RAG Vector Indexing
-              </span>
+          <div className={compact ? "flex items-center justify-center gap-3" : ""}>
+            <span
+              className={`grid place-items-center rounded-lg border border-line bg-surface-2 text-fg-2 ${
+                compact ? "size-8" : "mx-auto mb-3 size-10"
+              }`}
+            >
+              <UploadIcon size={compact ? 15 : 18} />
+            </span>
+            <div className={compact ? "text-left" : ""}>
+              <p className="text-[14px] text-fg">
+                <span className="font-medium">Drop files here</span> <span className="text-fg-2">or click to browse</span>
+              </p>
+              <p className="mt-0.5 text-[12px] text-fg-3">PDF, Word (.docx) or text, up to 25 MB each. Scanned PDFs are read with OCR.</p>
             </div>
           </div>
         )}
       </div>
-
       {error && (
-        <div className="rounded-xl border border-red-500/20 bg-red-500/10 p-3.5 flex items-center gap-3 text-sm text-red-300">
-          <svg className="w-5 h-5 text-red-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
-          <span className="flex-1 whitespace-pre-line">{error}</span>
-          <button
-            onClick={() => setError(null)}
-            className="font-mono-label text-[10px] uppercase text-red-400 hover:text-red-200"
-          >
+        <div role="alert" className="mt-3 flex animate-fade items-start justify-between gap-3 rounded-lg border border-bad/25 bg-bad/10 px-3 py-2 text-[13px] text-bad">
+          <span className="whitespace-pre-line">{error}</span>
+          <button type="button" onClick={() => setError(null)} className="shrink-0 cursor-pointer text-[12px] underline-offset-2 hover:underline">
             Dismiss
           </button>
         </div>
       )}
     </div>
   );
-}
+});
+
+export default UploadDropzone;

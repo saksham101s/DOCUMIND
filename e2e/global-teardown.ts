@@ -19,6 +19,10 @@ export default async function globalTeardown(): Promise<void> {
       [E2E_EMAIL],
     );
     if (res.rowCount) console.log(`e2e teardown: removed ${res.rowCount} leftover document(s)`);
+    await pool.query(
+      `DELETE FROM workspaces WHERE NOT is_default AND user_id IN (SELECT id FROM users WHERE email = $1)`,
+      [E2E_EMAIL],
+    );
   } finally {
     await pool.end();
   }

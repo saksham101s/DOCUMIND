@@ -229,6 +229,36 @@ structured JSON logging · DEPLOY.md · Playwright e2e (Clerk testing tokens; ma
 ### ⚠️ OPEN-7 (unchanged) — Voyage free tier 3 requests/minute
 Still the main limiter (e2e/evals pace for it). Owner: add a payment method.
 
+## 2026-12-06 (later) — Redesign + workspaces
+
+### ✅ FIX-25 — Stale Next route types after moving pages into `app/(app)/`
+`tsc` failed on `.next/types` validators that still pointed at the old routes. Fixed by clearing `.next` before
+the type check. Any future route move needs the same.
+
+### ✅ FIX-26 — Reader text repeated at chunk boundaries
+Chunks overlap by about 50 tokens, so joining them doubled text. `lib/reader.ts` `stripOverlap` finds the
+overlap with an adaptive probe (8–40 chars, searched in the last 1,200 chars). Unit tested.
+
+### ✅ FIX-27 — Clerk `<UserProfile>` clipped inside the settings column
+The embedded profile overflowed and cut off its "Update profile" button. Settings now shows a compact account
+row that opens Clerk's profile dialog (`openUserProfile`) plus a sign-out button.
+
+### ✅ FIX-28 — Doubled focus ring on text inputs
+The global `:focus-visible` outline drew a second box inside the composer and palette. Inputs now rely on their
+container's focus border.
+
+### ✅ FIX-29 — Uneven borders in the welcome feature grid
+Per-cell border rules broke at some column counts. Replaced with a `gap-px` hairline grid.
+
+### ✅ FIX-31 — Answers without citation markers showed no sources
+Found by the e2e run: the free Nemotron model answered correctly ("27 days") but wrote no `[n]` markers, so the
+answer had no way to be checked. `parseCitations` now falls back to the top 2 reranked passages, marked
+`inferred` and labelled "Related passages", unless the answer says the information isn't there. Unit tested.
+
+### ✅ FIX-30 — Old e2e selectors
+The e2e suite targeted the removed card UI. Rewritten for workspaces, the reader, the new menus and dialogs, and
+a signed-out demo walkthrough. Teardown also removes leftover test workspaces.
+
 ## Noted, not changed (low priority / needs decision)
 - ~~Ingestion runs synchronously inside the upload request — long PDFs may time out on serverless hosts.~~ — fixed 2026-12-04.
 - ~~`file_url` uses `getPublicUrl` — broken link if the bucket is private (unused in UI today).~~ — fixed 2026-12-04.

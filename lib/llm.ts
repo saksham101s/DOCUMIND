@@ -39,6 +39,8 @@ export type CitationRef = {
   document_id?: string;
   filename?: string;
   excerpt: string;
+  /** True when the model cited nothing and this is a top retrieved passage shown as related. */
+  inferred?: boolean;
 };
 
 export type HistoryMessage = { role: "user" | "assistant"; content: string };
@@ -319,6 +321,10 @@ export function needsRewrite(question: string, history: HistoryMessage[]): boole
 }
 
 /** Map [1], [2] references in the answer to chunk metadata. */
+/** Answers that say the excerpts lack the information; these get no fallback sources. */
+const NO_ANSWER = /\b(do(?:es)?n[’']?t|do(?:es)? not|cannot|can[’']?t|unable to|no information|not (?:mention|contain|specif|provide|include|state))/i;
+const FALLBACK_SOURCES = 2;
+
 export function parseCitations(answer: string, chunks: RetrievedChunk[]): CitationRef[] {
   const used = new Set<number>();
   const pattern = /\[(\d+)\]/g;
@@ -328,6 +334,11 @@ export function parseCitations(answer: string, chunks: RetrievedChunk[]): Citati
     const index = Number(match[1]) - 1;
     if (index >= 0 && index < chunks.length) used.add(index);
   }
+
+  // Free models sometimes answer correctly but forget the [n] markers. Rather than show an
+  // unverifiable answer, list the top reranked passages as related sources (no extra requests).
+  const inferred = used.size === 0 && answer.trim().length > 0 && !NO_ANSWER.test(answer);
+  if (inferred) for (let i = 0; i < Math.min(FALLBACK_SOURCES, chunks.length); i++) used.add(i);
 
   return [...used]
     .sort((a, b) => a - b)
@@ -343,6 +354,7 @@ export function parseCitations(answer: string, chunks: RetrievedChunk[]): Citati
         ...(chunk.document_id ? { document_id: chunk.document_id } : {}),
         ...(chunk.filename ? { filename: chunk.filename } : {}),
         excerpt,
+        ...(inferred ? { inferred: true } : {}),
       };
     });
 }

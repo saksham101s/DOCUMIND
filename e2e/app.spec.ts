@@ -12,56 +12,83 @@ async function signIn(page: Page) {
 }
 
 test.describe("signed out", () => {
-  test("landing page is public; app pages and APIs are protected", async ({ page, request }) => {
+  test("welcome page is public; app pages and APIs are protected", async ({ page, request }) => {
     await page.goto("/");
     await expect(page).toHaveTitle(/DocuMind/i);
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("Answers from your documents");
 
-    for (const path of ["/dashboard", "/chat"]) {
+    for (const path of ["/dashboard", "/chat", "/chats", "/settings"]) {
       await page.goto(path);
       await expect(page).not.toHaveURL(new RegExp(`localhost:3000${path}$`));
     }
 
-    for (const path of ["/api/documents", "/api/chats", "/api/chat?documentId=00000000-0000-4000-8000-000000000000"]) {
+    for (const path of ["/api/documents", "/api/chats", "/api/workspaces", "/api/chat?documentId=00000000-0000-4000-8000-000000000000"]) {
       expect((await request.get(path)).status(), path).toBe(401);
     }
     expect((await request.get("/api/health")).status()).toBe(200);
   });
+
+  test("the demo walks through every step without an account", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("link", { name: /Try the demo/ }).first().click();
+    await expect(page).toHaveURL(/\/demo$/);
+
+    await page.getByText("Click to upload the sample files").click();
+    await expect(page.getByText("Both files are indexed")).toBeVisible({ timeout: 10_000 });
+    await page.getByRole("button", { name: /Next step/ }).click();
+
+    await page.getByRole("button", { name: "How many days of paid leave do I get?" }).click();
+    await expect(page.getByText("Sources")).toBeVisible({ timeout: 15_000 });
+    await page.getByRole("button", { name: /^Source 1/ }).first().click();
+    await expect(page.locator(".passage-active")).toContainText("27 days");
+
+    await page.getByRole("button", { name: "Ask a follow-up" }).click();
+    await page.getByRole("button", { name: "How many of those can I carry over?" }).click();
+    await expect(page.getByText(/Searched for:/)).toBeVisible({ timeout: 15_000 });
+
+    await page.getByRole("button", { name: "Ask the whole workspace" }).click();
+    await page.getByRole("button", { name: /first week/ }).click();
+    await expect(page.getByText("it-onboarding-checklist · First week")).toBeVisible({ timeout: 20_000 });
+    await page.getByRole("button", { name: /Finish/ }).click();
+    await expect(page.getByRole("heading", { name: /whole flow/ })).toBeVisible();
+  });
 });
 
 test.describe("signed in", () => {
-  test("upload → ready → cited answer → follow-up → history → delete", async ({ page }) => {
+  test("workspace → upload → ready → cited answer → source → follow-up → history → cleanup", async ({ page }) => {
     await signIn(page);
     await page.goto("/dashboard");
-    await expect(page.getByRole("heading", { name: "Your Documents" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 
-    // Upload and wait for background indexing.
-    await page.locator('input[type="file"]').setInputFiles(FIXTURE);
-    const card = page.locator("article", { hasText: "handbook.txt" }).first();
-    await expect(card).toBeVisible();
-    await expect(card).toContainText("Ready", { timeout: 150_000 });
+    // Create a workspace from the sidebar.
+    const wsName = `E2E ${Date.now().toString().slice(-6)}`;
+    await page.getByRole("button", { name: "New workspace" }).first().click();
+    await page.getByLabel("Name").fill(wsName);
+    await page.getByRole("button", { name: "Create workspace" }).click();
+    await expect(page).toHaveURL(/\/workspaces\/[0-9a-f-]{36}$/);
+    await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: wsName })).toBeVisible();
+
+    // Upload into it and wait for background indexing.
+    await page.getByTestId("file-input").setInputFiles(FIXTURE);
+    const row = page.getByTestId("document-row").filter({ hasText: "handbook.txt" });
+    await expect(row).toContainText("Ready", { timeout: 150_000 });
 
     await page.waitForTimeout(PACE_MS);
-    await card.click();
+    await row.getByRole("link").click();
     await expect(page).toHaveURL(/\/documents\/[0-9a-f-]{36}$/);
     const documentId = page.url().split("/").pop()!;
+    await expect(page.getByRole("link", { name: /Original/ })).toHaveAttribute("href", `/api/documents/${documentId}/file`);
 
-    // First question: grounded, streamed, cited.
-    const input = page.getByPlaceholder(/Ask a question about/);
+    // First question: grounded, streamed, cited; clicking a source highlights the passage.
+    const input = page.getByLabel("Your question");
     await input.fill("How many days of paid annual leave do employees get?");
     await input.press("Enter");
     const answers = page.locator(".markdown-body");
     await expect(answers.last()).toContainText("27", { timeout: 120_000 });
-    const citation = page.getByRole("button", { name: /View citation source/ }).first();
-    await expect(citation).toBeVisible({ timeout: 30_000 });
-
-    // Citation popover shows the excerpt and links to the original file.
-    await citation.click();
-    await expect(page.getByText("Source Citation")).toBeVisible();
-    await expect(page.getByRole("link", { name: /Open original/ })).toHaveAttribute(
-      "href",
-      new RegExp(`/api/documents/${documentId}/file`),
-    );
-    await page.getByRole("button", { name: "Close" }).click();
+    const source = page.getByRole("button", { name: /^View source/ }).first();
+    await expect(source).toBeVisible({ timeout: 30_000 });
+    await source.click();
+    await expect(page.locator(".passage-active")).toContainText("27");
 
     // Follow-up relies on conversation memory.
     await page.waitForTimeout(PACE_MS);
@@ -69,16 +96,23 @@ test.describe("signed in", () => {
     await input.press("Enter");
     await expect(answers.nth(1)).toContainText("5", { timeout: 120_000 });
 
-    // History persists across reloads.
+    // History persists, and the chat appears under Recent chats.
     await page.reload();
     await expect(page.getByText("How many of those days can be carried over?")).toBeVisible();
     await expect(page.locator(".markdown-body")).toHaveCount(2);
+    await page.goto("/chats");
+    await expect(page.getByText("How many days of paid annual leave do employees get?")).toBeVisible();
 
-    // Delete from the dashboard.
-    await page.goto("/dashboard");
-    const readyCard = page.locator("article", { hasText: "handbook.txt" }).first();
-    await readyCard.getByTitle("Delete document").click();
-    await page.getByRole("button", { name: "Delete Document", exact: true }).click();
-    await expect(page.locator("article", { hasText: "handbook.txt" })).toHaveCount(0);
+    // Deleting the workspace moves its document to General; then delete the document.
+    await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: wsName }).click();
+    await page.getByRole("button", { name: "Workspace actions" }).click();
+    await page.getByRole("menuitem", { name: "Delete workspace" }).click();
+    await page.getByRole("button", { name: "Delete workspace" }).click();
+    const moved = page.getByTestId("document-row").filter({ hasText: "handbook.txt" });
+    await expect(moved).toBeVisible();
+    await moved.getByRole("button", { name: /^Actions for/ }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await page.getByRole("button", { name: "Delete document" }).click();
+    await expect(page.getByTestId("document-row").filter({ hasText: "handbook.txt" })).toHaveCount(0);
   });
 });

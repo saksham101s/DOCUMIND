@@ -61,18 +61,30 @@ export function rankChunksBySimilarity(
     .map((chunk, rank) => ({ ...chunk, rank: rank + 1 }));
 }
 
-/** Which chunks a search may see: one document, or all of a user's ready documents. */
-export type SearchScope = { documentId: string } | { userId: string };
+/** Which chunks a search may see: one document, one workspace's ready documents, or all of a user's. */
+export type SearchScope = { documentId: string } | { workspaceId: string } | { userId: string };
+
+function scopeFilter(scope: SearchScope): string {
+  if ("documentId" in scope) return "c.document_id = $2";
+  if ("workspaceId" in scope) return "d.workspace_id = $2 AND d.status = 'ready'";
+  return "d.user_id = $2 AND d.status = 'ready'";
+}
+
+function scopeId(scope: SearchScope): string {
+  if ("documentId" in scope) return scope.documentId;
+  if ("workspaceId" in scope) return scope.workspaceId;
+  return scope.userId;
+}
 
 /**
  * Hybrid search SQL: top-N by vector distance + top-N by full-text rank
  * (terms OR-ed so natural-language questions still match), merged with
  * reciprocal rank fusion. Params: $1 vector, $2 document id | user id,
- * $3 query text, $4 limit. The scope filter is one of two fixed strings.
+ * $3 query text, $4 limit. The scope filter is one of three fixed strings
+ * (callers check ownership of the document / workspace first).
  */
 export function hybridSearchSql(scope: SearchScope): string {
-  const filter =
-    "documentId" in scope ? "c.document_id = $2" : "d.user_id = $2 AND d.status = 'ready'";
+  const filter = scopeFilter(scope);
   return `
 WITH scoped AS (
   SELECT c.id, c.embedding, c.content_tsv
@@ -118,11 +130,9 @@ export async function retrieveChunks(
   signal?: AbortSignal,
 ): Promise<RetrievedChunk[]> {
   const vector = toVectorLiteral(await embedQuery(question, signal));
-  const scopeId = "documentId" in scope ? scope.documentId : scope.userId;
-
   const candidates = await query<RetrievedChunk & { score: number }>(hybridSearchSql(scope), [
     vector,
-    scopeId,
+    scopeId(scope),
     question,
     CANDIDATES,
   ]);

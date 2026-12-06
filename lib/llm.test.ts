@@ -20,6 +20,16 @@ describe("parseCitations", () => {
     expect(citations[0]!.excerpt.endsWith("…")).toBe(true);
     expect(citations[0]!.excerpt.length).toBe(201);
   });
+
+  it("falls back to the top passages, marked inferred, when the model cites nothing", () => {
+    const citations = parseCitations("Employees get 27 days.", chunks);
+    expect(citations.map((c) => [c.ref, c.inferred])).toEqual([[1, true], [2, true]]);
+  });
+
+  it("adds no fallback sources to a 'not in the document' answer", () => {
+    expect(parseCitations("The document does not mention a dress code.", chunks)).toEqual([]);
+    expect(parseCitations("", chunks)).toEqual([]);
+  });
 });
 
 import { buildContextBlock, parseSseDeltas, splitTranscribedPages } from "./llm";

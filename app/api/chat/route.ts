@@ -13,6 +13,14 @@ import {
   type HistoryMessage,
 } from "@/lib/llm";
 import { retrieveChunks } from "@/lib/retrieval";
+import {
+  parseChatScope,
+  scopeAvailable,
+  scopeColumns,
+  scopeUnavailableMessage,
+  searchScopeFor,
+  type ChatScope,
+} from "@/lib/chat-scope";
 
 export const maxDuration = 60;
 
@@ -20,6 +28,7 @@ const MAX_QUESTION_CHARS = 4000;
 
 type ChatRequestBody = {
   documentId?: unknown;
+  workspaceId?: unknown;
   message?: unknown;
   chatId?: unknown;
 };
@@ -32,49 +41,40 @@ type MessageRow = {
   created_at: string;
 };
 
-/** documentId null = library chat (all of the user's documents). */
-async function ownedChat(chatId: string, documentId: string | null, userId: string) {
+async function ownedChat(chatId: string, scope: ChatScope, userId: string) {
+  const [documentId, workspaceId] = scopeColumns(scope);
   return queryOne<{ id: string }>(
-    `SELECT id FROM chats WHERE id = $1 AND document_id IS NOT DISTINCT FROM $2::uuid AND user_id = $3`,
-    [chatId, documentId, userId],
+    `SELECT id FROM chats WHERE id = $1 AND document_id IS NOT DISTINCT FROM $2::uuid
+       AND workspace_id IS NOT DISTINCT FROM $3::uuid AND user_id = $4`,
+    [chatId, documentId, workspaceId, userId],
   );
-}
-
-/** A single document must be owned + ready; a library needs at least one ready document. */
-async function scopeAvailable(documentId: string | null, userId: string): Promise<boolean> {
-  const row = documentId
-    ? await queryOne(`SELECT id FROM documents WHERE id = $1 AND user_id = $2 AND status = 'ready'`, [documentId, userId])
-    : await queryOne(`SELECT id FROM documents WHERE user_id = $1 AND status = 'ready' LIMIT 1`, [userId]);
-  return row !== null;
 }
 
 export async function GET(request: Request) {
   try {
     const user = await requireDbUser();
     const { searchParams } = new URL(request.url);
-    const rawDocumentId = searchParams.get("documentId");
     const chatId = searchParams.get("chatId");
+    const scope = parseChatScope(searchParams.get("documentId"), searchParams.get("workspaceId"));
+    if (!scope) return NextResponse.json({ error: "Invalid documentId or workspaceId." }, { status: 400 });
 
-    if (rawDocumentId !== null && !isUuid(rawDocumentId)) {
-      return NextResponse.json({ error: "Invalid documentId." }, { status: 400 });
-    }
-    const documentId = rawDocumentId; // null → library chat
-
-    if (documentId && !(await scopeAvailable(documentId, user.id))) {
-      return NextResponse.json({ error: "Document not found or not ready." }, { status: 404 });
+    if (scope.kind !== "library" && !(await scopeAvailable(scope, user.id))) {
+      return NextResponse.json({ error: scopeUnavailableMessage(scope) }, { status: 404 });
     }
 
     let activeChatId: string | null = null;
     if (chatId) {
       // Only honour a client-supplied chatId the user owns for this document.
-      const chat = isUuid(chatId) ? await ownedChat(chatId, documentId, user.id) : null;
+      const chat = isUuid(chatId) ? await ownedChat(chatId, scope, user.id) : null;
       if (!chat) return NextResponse.json({ error: "Chat not found." }, { status: 404 });
       activeChatId = chat.id;
     } else {
+      const [documentId, workspaceId] = scopeColumns(scope);
       const chat = await queryOne<{ id: string }>(
-        `SELECT id FROM chats WHERE document_id IS NOT DISTINCT FROM $1::uuid AND user_id = $2
+        `SELECT id FROM chats WHERE document_id IS NOT DISTINCT FROM $1::uuid
+           AND workspace_id IS NOT DISTINCT FROM $2::uuid AND user_id = $3
          ORDER BY created_at DESC LIMIT 1`,
-        [documentId, user.id],
+        [documentId, workspaceId, user.id],
       );
       activeChatId = chat?.id ?? null;
     }
@@ -96,12 +96,12 @@ export async function POST(request: Request) {
   try {
     const user = await requireDbUser();
     const body = (await request.json().catch(() => ({}))) as ChatRequestBody;
-    // Omitted / null documentId → library chat over all ready documents.
-    const documentId = body.documentId ?? null;
+    // documentId → that document; workspaceId → that workspace; neither → all ready documents.
+    const scope = parseChatScope(body.documentId, body.workspaceId);
     const message = typeof body.message === "string" ? body.message.trim() : "";
     const chatId = body.chatId ?? null;
 
-    if ((documentId !== null && !isUuid(documentId)) || !message) {
+    if (!scope || !message) {
       return NextResponse.json({ error: "Enter a question before sending." }, { status: 400 });
     }
     if (message.length > MAX_QUESTION_CHARS) {
@@ -113,22 +113,16 @@ export async function POST(request: Request) {
 
     await assertCanAsk(user.id);
 
-    if (!(await scopeAvailable(documentId, user.id))) {
-      return NextResponse.json(
-        {
-          error: documentId
-            ? "This document is not ready for questions yet."
-            : "Upload a document (and wait until it is Ready) before asking across your library.",
-        },
-        { status: 404 },
-      );
+    if (!(await scopeAvailable(scope, user.id))) {
+      return NextResponse.json({ error: scopeUnavailableMessage(scope) }, { status: 404 });
     }
+    const singleDocument = scope.kind === "document";
 
     // Validate an existing chat and load recent turns as conversation memory.
     let existingChatId: string | null = null;
     let history: HistoryMessage[] = [];
     if (chatId !== null) {
-      const chat = isUuid(chatId) ? await ownedChat(chatId, documentId, user.id) : null;
+      const chat = isUuid(chatId) ? await ownedChat(chatId, scope, user.id) : null;
       if (!chat) return NextResponse.json({ error: "Chat not found." }, { status: 404 });
       existingChatId = chat.id;
       const rows = await query<{ role: "user" | "assistant"; content: string }>(
@@ -148,9 +142,9 @@ export async function POST(request: Request) {
     // Follow-ups are rewritten into standalone queries before retrieval.
     const searchQuery = await rewriteQuery(message, history, upstream.signal);
     const chunks = await retrieveChunks(
-      documentId ? { documentId } : { userId: user.id },
+      searchScopeFor(scope, user.id),
       searchQuery,
-      documentId ? 5 : 6,
+      singleDocument ? 5 : 6,
       upstream.signal,
     );
     if (chunks.length === 0) {
@@ -177,14 +171,14 @@ export async function POST(request: Request) {
             chunks,
             history,
             signal: upstream.signal,
-            multiDocument: documentId === null,
+            multiDocument: !singleDocument,
             onToken: (text) => send("token", { text }),
           });
 
           // Persist only real answers (complete, or partial if the user stopped it).
           if (result.content.trim()) {
             const content = result.aborted ? `${result.content}\n\n_(stopped)_` : result.content;
-            const activeChatId = existingChatId ?? (await createChat(user.id, documentId, message));
+            const activeChatId = existingChatId ?? (await createChat(user.id, scope, message));
             await query(
               `INSERT INTO messages (chat_id, role, content, citations, created_at) VALUES
                  ($1, 'user', $2, NULL, clock_timestamp()),
@@ -196,7 +190,7 @@ export async function POST(request: Request) {
             send("error", { message: "The AI returned an empty answer. Try again." });
           }
         } catch (err) {
-          log.error("chat.generation_failed", { userId: user.id, documentId, err });
+          log.error("chat.generation_failed", { userId: user.id, scope: scope.kind, err });
           send("error", { message: publicErrorMessage(err, "Answer generation failed. Try again.") });
         } finally {
           if (open) {
@@ -222,11 +216,12 @@ export async function POST(request: Request) {
   }
 }
 
-async function createChat(userId: string, documentId: string | null, message: string): Promise<string> {
+async function createChat(userId: string, scope: ChatScope, message: string): Promise<string> {
   const title = message.length > 80 ? `${message.slice(0, 77)}…` : message;
+  const [documentId, workspaceId] = scopeColumns(scope);
   const chat = await queryOne<{ id: string }>(
-    `INSERT INTO chats (user_id, document_id, title) VALUES ($1, $2, $3) RETURNING id`,
-    [userId, documentId, title],
+    `INSERT INTO chats (user_id, document_id, workspace_id, title) VALUES ($1, $2, $3, $4) RETURNING id`,
+    [userId, documentId, workspaceId, title],
   );
   if (!chat) throw new Error("Could not create chat");
   return chat.id;

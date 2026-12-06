@@ -1,47 +1,47 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { ClerkProvider } from "@clerk/nextjs";
-import { Inter, Fraunces, IBM_Plex_Mono } from "next/font/google";
+import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 
-const inter = Inter({
+const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
+const jetbrains = JetBrains_Mono({
   subsets: ["latin"],
-  variable: "--font-inter",
-  display: "swap",
-});
-
-const fraunces = Fraunces({
-  subsets: ["latin"],
-  variable: "--font-fraunces",
-  display: "swap",
-});
-
-const ibmPlexMono = IBM_Plex_Mono({
-  weight: ["400", "500", "600"],
-  subsets: ["latin"],
-  variable: "--font-mono",
+  weight: ["400", "500"],
+  variable: "--font-jetbrains",
   display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "DocuMind — AI Document Q&A with Source Citations",
-  description: "Upload PDFs, Word docs, or text files and ask questions with RAG-backed source citations.",
+  title: { default: "DocuMind — answers from your documents, with sources", template: "%s · DocuMind" },
+  description:
+    "Upload PDFs, Word files and notes, organise them into workspaces, and ask questions. Every answer links to the passage it came from.",
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export const viewport: Viewport = { themeColor: "#0a0a0b", colorScheme: "dark" };
+
+/** Clerk's sign-in, profile and user menu styled to match the app. */
+const clerkAppearance = {
+  variables: {
+    colorPrimary: "#ededef",
+    colorPrimaryForeground: "#0a0a0b",
+    colorBackground: "#111113",
+    colorInput: "#17171a",
+    colorInputForeground: "#ededef",
+    colorForeground: "#ededef",
+    colorMutedForeground: "#a1a1aa",
+    colorNeutral: "#ededef",
+    colorBorder: "#26262b",
+    colorDanger: "#f87171",
+    borderRadius: "8px",
+    fontFamily: "var(--font-inter), system-ui, sans-serif",
+  },
+};
+
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html
-      lang="en"
-      data-scroll-behavior="smooth"
-      className={`${inter.variable} ${fraunces.variable} ${ibmPlexMono.variable} h-full antialiased dark`}
-    >
-      <body className="min-h-full flex flex-col bg-ink text-white font-sans selection:bg-marker selection:text-ink">
-        <ClerkProvider>
-          {children}
-        </ClerkProvider>
+    <html lang="en" className={`${inter.variable} ${jetbrains.variable} h-full antialiased`}>
+      <body className="min-h-full bg-bg font-sans text-fg">
+        <ClerkProvider appearance={clerkAppearance}>{children}</ClerkProvider>
       </body>
     </html>
   );

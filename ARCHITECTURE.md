@@ -13,20 +13,23 @@ The file is stored, and in the background the server does the following:
 3. Embeds the chunks with Voyage.
 4. Stores the vectors in Postgres (pgvector) along with a generated full-text `tsvector`.
 
-The user then chats with **one document at a time**, with multiple conversations per document. For
-each question:
+Documents live in **workspaces** (exactly one each; every user has a default "General"). The user
+asks questions in one of three scopes: a single document (in a split reader view), a whole workspace,
+or the whole library. Each scope keeps multiple conversations. For each question:
 
 1. If it's a follow-up, it's rewritten into a standalone query.
 2. Retrieval runs as a hybrid search (vector + keyword, RRF) and the results are reranked.
 3. An LLM on OpenRouter streams an answer that cites chunks as `[1]`, `[2]`.
-4. The UI renders those as citation pills that link to the original file page.
+4. The UI renders those as numbered chips; clicking one scrolls the reader to the highlighted passage.
+
+Public pages: the welcome page `/` and a scripted, account-free product demo `/demo` (no AI calls).
 
 ## 2. Stack
 
 | Concern | Tech | Where |
 |---|---|---|
 | Framework | Next.js **16.5**, App Router, React 19, TS strict, `"type": "module"` | `app/` |
-| Styling | Tailwind v4 (`@config` → `tailwind.config.ts`). Custom colors `ink`, `paper`, `marker`, `rule`, `muted`. `.markdown-body` styles for answers | `app/globals.css` |
+| Styling | Tailwind v4, tokens in `@theme` (no config file): refined dark, monochrome accent — `bg`, `surface(-2/-3)`, `line(-soft)`, `fg(-2/-3)`, `accent`, `ok/warn/bad`, `ws-*` dots. Inter + JetBrains Mono. Motion keyframes (enter, fade, pop, shimmer, caret, cite-flash), all off under reduced motion | `app/globals.css` |
 | Auth | Clerk (`@clerk/nextjs` v7). Per-page/route checks; `proxy.ts` only runs `clerkMiddleware()` | `proxy.ts`, `lib/auth.ts` |
 | DB | Postgres + pgvector via a `pg` Pool (Supabase pooler) | `lib/db.ts`, `db/` |
 | File storage | Supabase Storage, **private** bucket `documents`, via `@supabase/storage-js`. Signed URLs | `lib/storage.ts` |
@@ -44,23 +47,34 @@ after the response is sent. The bundled docs moved to `node_modules/next/dist/do
 
 ```
 app/
-  layout.tsx, page.tsx            Root layout (fonts, <ClerkProvider>), public landing page
-  dashboard/page.tsx              auth() → redirectToSignIn; renders <DashboardClient/>
-  documents/[id]/page.tsx         auth() + requireDbUser, owner check, "not ready" state → <ChatPanel/>
-  api/documents/route.ts          GET list · POST upload → 202, indexing in after()
-  api/documents/[id]/route.ts     GET one · DELETE (storage best-effort, then DB cascade)
+  layout.tsx, page.tsx            Root layout (fonts, <ClerkProvider> appearance), public welcome page
+  demo/page.tsx                   Public scripted demo → components/demo/DemoExperience (5 steps)
+  (app)/layout.tsx                Signed-in shell: requirePageUser → <AppShell> (sidebar, ⌘K palette)
+  (app)/template.tsx              Per-page enter animation
+  (app)/dashboard                 Home: greeting, ask box, get-started checklist, recent documents + chats
+  (app)/workspaces/[id]           Workspace: documents/chats tabs, upload, rename/recolour/delete
+  (app)/workspaces/[id]/chat      Workspace-scoped chat
+  (app)/documents/[id]            Reader (document text rebuilt from chunks) + document chat, split view
+  (app)/chat                      Library chat (all ready documents)
+  (app)/chats, settings, help     Recent chats (grouped by day), usage + account, FAQ + shortcuts
+  api/workspaces(/[id])           GET list · POST create (409 dup) · PATCH rename/colour · DELETE (docs → General)
+  api/documents/route.ts          GET list (?workspaceId) · POST upload (form workspaceId) → 202, indexing in after()
+  api/documents/[id]/route.ts     GET one · PATCH {workspaceId} move · DELETE (storage best-effort, then DB cascade)
   api/documents/[id]/reprocess    POST: atomically re-queue error|ready doc, re-index from stored file
   api/documents/[id]/file         GET: 302 to a signed URL (#page=N)
-  chat/page.tsx                   Library chat (all ready documents) → <ChatPanel documentId={null}/>
-  api/chats/route.ts              GET: user's chats for ?documentId= or library chats (no param)
-  api/chat/route.ts (+ .test.ts)  GET history (latest or ?chatId) · POST question → SSE
+  api/chats/route.ts              GET: chats for a scope, or ?all=1 recent chats across scopes
+  api/chats/[id]/route.ts         DELETE an owned chat
+  api/chat/route.ts (+ .test.ts)  GET history · POST question → SSE; scope = documentId | workspaceId | neither
   api/health/route.ts             DB + storage reachability, key presence (booleans only)
 components/
-  DashboardClient.tsx   List, poll every 3s while queued/processing, search + filters, stats
-  UploadDropzone.tsx    Multi-file, XHR upload with real % progress
-  DocumentCard.tsx      Status badge, Retry on error, delete confirm
-  ChatPanel.tsx         Chat picker + New chat, SSE reader, Markdown (react-markdown + GFM), Stop, export
-  CitationTag.tsx       "[n] page N" pill → excerpt popover + "Open original at page N"
+  app/          AppShell, CommandPalette, NewWorkspaceDialog, PageHeader, AskBox, HomeView, WorkspaceView,
+                DocumentReader, RecentChatsList, AccountPanel, useDocuments (polls while pending)
+  ui/           icons, Logo, buttonClass, Dialog, Menu, Kbd, StatusBadge, WorkspaceDot
+  marketing/    SiteNav, Reveal (scroll reveal), HeroPreview (animated product preview)
+  demo/         demo-data (scripted answers), DemoChat (simulated streaming), DemoExperience
+  ChatPanel.tsx         Scope-aware chat: conversation picker, SSE reader, Markdown, citation chips → reader, Stop, export
+  DocumentTable.tsx     Rows with status, actions menu (open, download, re-index, move, delete)
+  UploadDropzone.tsx    Multi-file XHR upload with progress; ref.open(); uploads into a workspace
 lib/
   auth.ts           requireDbUser(): Clerk userId → users row (upsert); AuthError
   api.ts            handleApiError (AuthError→401, UserFacingError→status, else generic 500); isUuid
@@ -69,7 +83,12 @@ lib/
   text-extract.ts   extension/MIME allow-list, hasValidSignature (magic bytes), extractText
   chunking.ts       ~500 "tokens" (4 chars), 50 overlap, natural breaks, per page when known
   embeddings.ts     embedTexts / embedQuery / rerank (Voyage), toVectorLiteral
-  retrieval.ts      hybridSearchSql(scope: {documentId}|{userId}) (vector ∪ FTS, RRF k=60) → rerank → top-k
+  workspaces.ts     ensureDefaultWorkspace, ownedWorkspace, listWorkspaces (counts), name/colour cleaning
+  chat-scope.ts     parseChatScope, scopeColumns, searchScopeFor, scopeAvailable
+  recent-chats.ts   recentChats across scopes + chatLink (href/label per scope)
+  reader.ts         buildReaderBlocks: chunks → page/section blocks, overlap stripped
+  page-auth.ts      requirePageUser for server pages; local-flag.ts: localStorage flags via useSyncExternalStore
+  retrieval.ts      hybridSearchSql(scope: {documentId}|{workspaceId}|{userId}) (vector ∪ FTS, RRF k=60) → rerank → top-k
   llm.ts            OpenRouter: streamGroundedAnswer, rewriteQuery (+needsRewrite), transcribePdf (render → vision OCR),
                     summarizeDocument, freeQuota, rateLimitMessage, parseCitations
   log.ts            Structured JSON logger
@@ -79,7 +98,7 @@ lib/
   storage.ts        upload (returns path) / download / signed URL / delete / reachability
 db/
   schema.sql        Fresh-install DDL
-  migrations/       001 retrieval indexes · 002 hybrid search (tsvector + GIN) · 003 summaries + sections
+  migrations/       001 retrieval indexes · 002 hybrid search (tsvector + GIN) · 003 summaries + sections · 004 workspaces
 scripts/migrate.mjs Applies pending migrations, tracked in schema_migrations
 eval/               golden.json, fixtures, retrieval.eval.ts, features.eval.ts (npm run eval)
 e2e/                Playwright specs + Clerk global setup / DB teardown (npm run test:e2e)
@@ -90,11 +109,13 @@ proxy.ts            clerkMiddleware() (session only)
 
 ```
 users(id, clerk_user_id UNIQUE, email)
-  └─< documents(id, user_id, filename, file_url = storage path, status queued|processing|ready|error,
+  ├─< workspaces(id, user_id, name, color, is_default; one default per user via partial unique index)
+  └─< documents(id, user_id, workspace_id → workspaces ON DELETE SET NULL, filename, file_url = storage path, status queued|processing|ready|error,
   │             page_count, error_message, summary, suggested_questions JSONB)
         ├─< document_chunks(id, document_id, content, embedding VECTOR(1024), chunk_index, page_number,
         │                   section, content_tsv tsvector GENERATED)
-        └─< chats(id, user_id, document_id NULL = library chat, title)
+        └─< chats(id, user_id, document_id, workspace_id (CASCADE), title)
+              -- scope: document_id set = document · workspace_id set = workspace · both NULL = library
               └─< messages(id, chat_id, role user|assistant, content,
                            citations JSONB[{ref,chunk_id,page_number,section?,document_id?,filename?,excerpt}])
 schema_migrations(name, applied_at)
@@ -127,7 +148,7 @@ schema_migrations(name, applied_at)
      best-effort; `DOCUMENT_SUMMARIES=off` skips it.
 5. The dashboard polls until the status is `ready` or `error`. **Retry** calls `/reprocess`.
 
-### Chat (`POST /api/chat`, JSON `{documentId?, message, chatId?}`; no documentId means library chat)
+### Chat (`POST /api/chat`, JSON `{documentId?, workspaceId?, message, chatId?}`; neither id = library chat)
 1. Auth, then input validation (UUID check, message ≤4000 chars), the question quota, and a check
    that the document is owned and `ready`.
 2. A `chatId` must belong to the user and the document (404 otherwise). The last 6 messages are loaded
@@ -135,8 +156,8 @@ schema_migrations(name, applied_at)
 3. `rewriteQuery` (fast model) turns a follow-up into a standalone query. It only runs when
    `needsRewrite` sees a short or referential follow-up, to save free-tier requests, and falls back
    to the original question on any error.
-4. `retrieveChunks`: hybrid search, then rerank, keeping the top 5. Library chat searches all of the
-   user's ready documents and keeps the top 6, and the excerpts and citations name their document.
+4. `retrieveChunks`: hybrid search, then rerank, keeping the top 5. Workspace and library chat search
+   the workspace's (or all of the user's) ready documents and keep the top 6, and the excerpts and citations name their document.
    Zero results return 422.
 5. The SSE stream sends `token {text}` events, then `done {chatId, citations}` or `error {message}`.
    - When the answer completes (or the user stops it), the chat is created if needed, and the

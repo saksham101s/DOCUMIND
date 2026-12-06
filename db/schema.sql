@@ -11,9 +11,21 @@ CREATE TABLE IF NOT EXISTS users (
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS workspaces (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  color TEXT NOT NULL DEFAULT 'gray',
+  is_default BOOLEAN NOT NULL DEFAULT FALSE, -- the "General" workspace; one per user, not deletable
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS workspaces_one_default_per_user ON workspaces (user_id) WHERE is_default;
+CREATE INDEX IF NOT EXISTS workspaces_user_idx ON workspaces (user_id, created_at);
+
 CREATE TABLE IF NOT EXISTS documents (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+  workspace_id UUID REFERENCES workspaces(id) ON DELETE SET NULL, -- always set by the app
   filename TEXT NOT NULL,
   file_url TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'queued', -- queued | processing | ready | error
@@ -50,7 +62,8 @@ CREATE INDEX IF NOT EXISTS document_chunks_document_id_idx
 CREATE TABLE IF NOT EXISTS chats (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID REFERENCES users(id) ON DELETE CASCADE,
-  document_id UUID REFERENCES documents(id) ON DELETE CASCADE,
+  document_id UUID REFERENCES documents(id) ON DELETE CASCADE,   -- document chat
+  workspace_id UUID REFERENCES workspaces(id) ON DELETE CASCADE, -- workspace chat (both NULL = library chat)
   title TEXT,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -67,3 +80,5 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS documents_user_id_idx ON documents (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS chats_document_user_idx ON chats (document_id, user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS messages_chat_id_idx ON messages (chat_id, created_at);
+CREATE INDEX IF NOT EXISTS documents_workspace_idx ON documents (workspace_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS chats_user_created_idx ON chats (user_id, created_at DESC);
