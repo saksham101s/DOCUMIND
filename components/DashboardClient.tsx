@@ -93,6 +93,14 @@ export default function DashboardClient() {
           <div className="hidden sm:flex items-center gap-2 rounded-full border border-white/10 bg-ink-soft px-3 py-1.5 font-mono-label text-xs uppercase text-muted">
             <span className="text-marker font-bold">{readyDocs}</span> / {totalDocs} Ready
           </div>
+          {readyDocs > 1 && (
+            <Link
+              href="/chat"
+              className="rounded-full bg-marker px-4 py-2 font-mono-label text-xs uppercase font-bold text-ink-on-paper transition-transform hover:scale-[1.03]"
+            >
+              Ask across all documents →
+            </Link>
+          )}
           <Link
             href="/"
             className="rounded-full border border-white/15 px-4 py-2 font-mono-label text-xs uppercase text-muted transition-colors hover:border-white/30 hover:text-white"

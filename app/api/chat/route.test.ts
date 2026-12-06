@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   retrieveChunks: vi.fn(),
   streamGroundedAnswer: vi.fn(),
   rewriteQuery: vi.fn(),
+  libraryReady: true,
 }));
 
 vi.mock("@/lib/auth", async () => {
@@ -37,6 +38,7 @@ const { GET, POST } = await import("./route");
 /** queryOne fake: the user owns DOC and MY_CHAT only. */
 function fakeDb() {
   mocks.queryOne.mockImplementation(async (sql: string, params: unknown[]) => {
+    if (sql.includes("FROM documents WHERE user_id")) return mocks.libraryReady ? { id: DOC } : null;
     if (sql.includes("FROM documents")) return params[0] === DOC && params[1] === "user-1" ? { id: DOC } : null;
     if (sql.includes("FROM chats WHERE id"))
       return params[0] === MY_CHAT && params[1] === DOC && params[2] === "user-1" ? { id: MY_CHAT } : null;
@@ -54,6 +56,7 @@ const chunk = { id: "c1", content: "text", chunk_index: 0, page_number: 2, simil
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.user = { id: "user-1" };
+  mocks.libraryReady = true;
   fakeDb();
   mocks.rewriteQuery.mockImplementation(async (q: string) => q);
   mocks.retrieveChunks.mockResolvedValue([chunk]);
@@ -121,8 +124,32 @@ describe("POST /api/chat", () => {
     mocks.streamGroundedAnswer.mockResolvedValue({ content: "1980 [1]", citations: [], aborted: false });
 
     await (await post({ documentId: DOC, message: "When was she born?", chatId: MY_CHAT })).text();
-    expect(mocks.retrieveChunks).toHaveBeenCalledWith(DOC, "When was Jane born?", 5, expect.anything());
+    expect(mocks.retrieveChunks).toHaveBeenCalledWith({ documentId: DOC }, "When was Jane born?", 5, expect.anything());
     expect(mocks.streamGroundedAnswer.mock.calls[0]![0].history).toHaveLength(2);
+  });
+});
+
+describe("POST /api/chat — library (all documents)", () => {
+  it("searches across the user's documents and creates a library chat", async () => {
+    mocks.streamGroundedAnswer.mockResolvedValue({ content: "Answer [1]", citations: [], aborted: false });
+    const res = await post({ message: "What do my documents say?" });
+    await res.text();
+    expect(mocks.retrieveChunks).toHaveBeenCalledWith({ userId: "user-1" }, "What do my documents say?", 6, expect.anything());
+    expect(mocks.streamGroundedAnswer.mock.calls[0]![0].multiDocument).toBe(true);
+    const insertChat = mocks.queryOne.mock.calls.find(([sql]) => String(sql).includes("INSERT INTO chats"));
+    expect(insertChat?.[1]).toEqual(["user-1", null, "What do my documents say?"]);
+  });
+
+  it("404s when the user has no ready documents", async () => {
+    mocks.libraryReady = false;
+    const res = await post({ message: "Anything?" });
+    expect(res.status).toBe(404);
+    expect(mocks.retrieveChunks).not.toHaveBeenCalled();
+  });
+
+  it("will not continue a document chat as a library chat", async () => {
+    const res = await post({ message: "hi", chatId: MY_CHAT });
+    expect(res.status).toBe(404);
   });
 });
 

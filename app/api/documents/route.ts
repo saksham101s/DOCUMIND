@@ -20,10 +20,11 @@ export type DocumentRow = {
   status: string;
   page_count: number | null;
   error_message: string | null;
+  summary: string | null;
   created_at: string;
 };
 
-const DOCUMENT_COLUMNS = "id, filename, status, page_count, error_message, created_at";
+const DOCUMENT_COLUMNS = "id, filename, status, page_count, error_message, summary, created_at";
 
 export async function GET() {
   try {

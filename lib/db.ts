@@ -79,12 +79,28 @@ export function getPool(): Pool {
   return pool;
 }
 
+/**
+ * The Supabase pooler occasionally takes >10s to accept a cold connection.
+ * Retry once, but only when *connecting* timed out — the query was never sent,
+ * so it cannot run twice.
+ */
+async function queryWithConnectRetry<T extends QueryResultRow>(text: string, params?: unknown[]) {
+  try {
+    return await getPool().query<T>(text, params);
+  } catch (err) {
+    if (err instanceof Error && err.message.includes("due to connection timeout")) {
+      return await getPool().query<T>(text, params);
+    }
+    throw err;
+  }
+}
+
 export async function query<T extends QueryResultRow = QueryResultRow>(
   text: string,
   params?: unknown[],
 ): Promise<T[]> {
   try {
-    const result = await getPool().query<T>(text, params);
+    const result = await queryWithConnectRetry<T>(text, params);
     return result.rows;
   } catch (caught) {
     const err = caught as { code?: string; message?: string } | undefined;

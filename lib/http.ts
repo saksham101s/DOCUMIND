@@ -29,7 +29,7 @@ export async function fetchWithRetry(
   for (;;) {
     try {
       const res = await fetch(url, init);
-      if (!RETRYABLE.has(res.status) || attempt >= retries) return res;
+      if (!RETRYABLE.has(res.status) || attempt >= retries || quotaExhausted(res)) return res;
       const retryAfter = Number(res.headers.get("retry-after"));
       await res.body?.cancel();
       await sleep(
@@ -44,6 +44,13 @@ export async function fetchWithRetry(
     }
     attempt += 1;
   }
+}
+
+/** A 429 whose quota only resets far in the future (e.g. a daily cap): retrying is pointless. */
+export function quotaExhausted(res: Response): boolean {
+  if (res.status !== 429 || res.headers.get("x-ratelimit-remaining") !== "0") return false;
+  const reset = Number(res.headers.get("x-ratelimit-reset")); // ms since epoch
+  return Number.isFinite(reset) && reset - Date.now() > 60_000;
 }
 
 export function backoff(attempt: number, baseDelayMs: number): number {

@@ -1,11 +1,16 @@
 import { query } from "./db";
 import { embedQuery, rerank, toVectorLiteral } from "./embeddings";
+import { log } from "./log";
 
 export type RetrievedChunk = {
   id: string;
   content: string;
   chunk_index: number;
   page_number: number | null;
+  /** Heading title for unpaged formats (DOCX). */
+  section?: string | null;
+  document_id?: string;
+  filename?: string;
   similarity: number;
 };
 
@@ -56,16 +61,27 @@ export function rankChunksBySimilarity(
     .map((chunk, rank) => ({ ...chunk, rank: rank + 1 }));
 }
 
+/** Which chunks a search may see: one document, or all of a user's ready documents. */
+export type SearchScope = { documentId: string } | { userId: string };
+
 /**
  * Hybrid search SQL: top-N by vector distance + top-N by full-text rank
  * (terms OR-ed so natural-language questions still match), merged with
- * reciprocal rank fusion. Params: $1 vector, $2 document id, $3 query text, $4 limit.
+ * reciprocal rank fusion. Params: $1 vector, $2 document id | user id,
+ * $3 query text, $4 limit. The scope filter is one of two fixed strings.
  */
-export const HYBRID_SEARCH_SQL = `
-WITH vec AS (
+export function hybridSearchSql(scope: SearchScope): string {
+  const filter =
+    "documentId" in scope ? "c.document_id = $2" : "d.user_id = $2 AND d.status = 'ready'";
+  return `
+WITH scoped AS (
+  SELECT c.id, c.embedding, c.content_tsv
+  FROM document_chunks c JOIN documents d ON d.id = c.document_id
+  WHERE ${filter} AND c.embedding IS NOT NULL
+),
+vec AS (
   SELECT id, ROW_NUMBER() OVER (ORDER BY embedding <=> $1::vector) AS r
-  FROM document_chunks
-  WHERE document_id = $2 AND embedding IS NOT NULL
+  FROM scoped
   ORDER BY embedding <=> $1::vector
   LIMIT $4
 ),
@@ -73,46 +89,52 @@ q AS (
   SELECT NULLIF(replace(plainto_tsquery('english', $3)::text, '&', '|'), '')::tsquery AS tsq
 ),
 kw AS (
-  SELECT c.id, ROW_NUMBER() OVER (ORDER BY ts_rank_cd(c.content_tsv, q.tsq) DESC) AS r
-  FROM document_chunks c, q
-  WHERE c.document_id = $2 AND q.tsq IS NOT NULL AND c.content_tsv @@ q.tsq
-  ORDER BY ts_rank_cd(c.content_tsv, q.tsq) DESC
+  SELECT s.id, ROW_NUMBER() OVER (ORDER BY ts_rank_cd(s.content_tsv, q.tsq) DESC) AS r
+  FROM scoped s, q
+  WHERE q.tsq IS NOT NULL AND s.content_tsv @@ q.tsq
+  ORDER BY ts_rank_cd(s.content_tsv, q.tsq) DESC
   LIMIT $4
 )
-SELECT c.id, c.content, c.chunk_index, c.page_number,
+SELECT c.id, c.content, c.chunk_index, c.page_number, c.section, c.document_id, d.filename,
        1 - (c.embedding <=> $1::vector) AS similarity,
        COALESCE(1.0 / (${RRF_K} + vec.r), 0) + COALESCE(1.0 / (${RRF_K} + kw.r), 0) AS score
 FROM document_chunks c
+JOIN documents d ON d.id = c.document_id
 LEFT JOIN vec ON vec.id = c.id
 LEFT JOIN kw ON kw.id = c.id
 WHERE vec.id IS NOT NULL OR kw.id IS NOT NULL
 ORDER BY score DESC
 LIMIT $4`;
+}
 
 /**
- * Retrieval scoped to one document: hybrid (vector + keyword) candidates,
- * then Voyage rerank down to `topK`. Falls back to fusion order if rerank fails.
+ * Hybrid (vector + keyword) candidates within `scope`, then Voyage rerank
+ * down to `topK`. Falls back to fusion order if rerank fails or is off.
  */
 export async function retrieveChunks(
-  documentId: string,
+  scope: SearchScope,
   question: string,
   topK = 5,
   signal?: AbortSignal,
 ): Promise<RetrievedChunk[]> {
   const vector = toVectorLiteral(await embedQuery(question, signal));
+  const scopeId = "documentId" in scope ? scope.documentId : scope.userId;
 
-  const candidates = await query<RetrievedChunk & { score: number }>(HYBRID_SEARCH_SQL, [
+  const candidates = await query<RetrievedChunk & { score: number }>(hybridSearchSql(scope), [
     vector,
-    documentId,
+    scopeId,
     question,
     CANDIDATES,
   ]);
-  const strip = ({ id, content, chunk_index, page_number, similarity }: RetrievedChunk) => ({
-    id,
-    content,
-    chunk_index,
-    page_number,
-    similarity: Number(similarity),
+  const strip = (row: RetrievedChunk & { score: number }): RetrievedChunk => ({
+    id: row.id,
+    content: row.content,
+    chunk_index: row.chunk_index,
+    page_number: row.page_number,
+    section: row.section ?? null,
+    document_id: row.document_id,
+    filename: row.filename,
+    similarity: Number(row.similarity),
   });
 
   if (candidates.length <= topK || process.env.VOYAGE_RERANK === "off") {
@@ -129,7 +151,7 @@ export async function retrieveChunks(
     return ranked.map((r) => strip(candidates[r.index]!));
   } catch (err) {
     if (signal?.aborted) throw err;
-    console.error("Rerank failed; using fusion order", err);
+    log.warn("retrieval.rerank_failed", { err });
     return candidates.slice(0, topK).map(strip);
   }
 }

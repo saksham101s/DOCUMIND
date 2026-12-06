@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { log } from "@/lib/log";
 import { handleApiError, isUuid } from "@/lib/api";
 import { requireDbUser } from "@/lib/auth";
 import { query, queryOne } from "@/lib/db";
@@ -31,29 +32,35 @@ type MessageRow = {
   created_at: string;
 };
 
-async function ownedChat(chatId: string, documentId: string, userId: string) {
+/** documentId null = library chat (all of the user's documents). */
+async function ownedChat(chatId: string, documentId: string | null, userId: string) {
   return queryOne<{ id: string }>(
-    `SELECT id FROM chats WHERE id = $1 AND document_id = $2 AND user_id = $3`,
+    `SELECT id FROM chats WHERE id = $1 AND document_id IS NOT DISTINCT FROM $2::uuid AND user_id = $3`,
     [chatId, documentId, userId],
   );
+}
+
+/** A single document must be owned + ready; a library needs at least one ready document. */
+async function scopeAvailable(documentId: string | null, userId: string): Promise<boolean> {
+  const row = documentId
+    ? await queryOne(`SELECT id FROM documents WHERE id = $1 AND user_id = $2 AND status = 'ready'`, [documentId, userId])
+    : await queryOne(`SELECT id FROM documents WHERE user_id = $1 AND status = 'ready' LIMIT 1`, [userId]);
+  return row !== null;
 }
 
 export async function GET(request: Request) {
   try {
     const user = await requireDbUser();
     const { searchParams } = new URL(request.url);
-    const documentId = searchParams.get("documentId");
+    const rawDocumentId = searchParams.get("documentId");
     const chatId = searchParams.get("chatId");
 
-    if (!isUuid(documentId)) {
-      return NextResponse.json({ error: "documentId is required." }, { status: 400 });
+    if (rawDocumentId !== null && !isUuid(rawDocumentId)) {
+      return NextResponse.json({ error: "Invalid documentId." }, { status: 400 });
     }
+    const documentId = rawDocumentId; // null → library chat
 
-    const owned = await queryOne(
-      `SELECT id FROM documents WHERE id = $1 AND user_id = $2 AND status = 'ready'`,
-      [documentId, user.id],
-    );
-    if (!owned) {
+    if (documentId && !(await scopeAvailable(documentId, user.id))) {
       return NextResponse.json({ error: "Document not found or not ready." }, { status: 404 });
     }
 
@@ -65,7 +72,7 @@ export async function GET(request: Request) {
       activeChatId = chat.id;
     } else {
       const chat = await queryOne<{ id: string }>(
-        `SELECT id FROM chats WHERE document_id = $1 AND user_id = $2
+        `SELECT id FROM chats WHERE document_id IS NOT DISTINCT FROM $1::uuid AND user_id = $2
          ORDER BY created_at DESC LIMIT 1`,
         [documentId, user.id],
       );
@@ -89,11 +96,12 @@ export async function POST(request: Request) {
   try {
     const user = await requireDbUser();
     const body = (await request.json().catch(() => ({}))) as ChatRequestBody;
-    const documentId = body.documentId;
+    // Omitted / null documentId → library chat over all ready documents.
+    const documentId = body.documentId ?? null;
     const message = typeof body.message === "string" ? body.message.trim() : "";
     const chatId = body.chatId ?? null;
 
-    if (!isUuid(documentId) || !message) {
+    if ((documentId !== null && !isUuid(documentId)) || !message) {
       return NextResponse.json({ error: "Enter a question before sending." }, { status: 400 });
     }
     if (message.length > MAX_QUESTION_CHARS) {
@@ -105,12 +113,15 @@ export async function POST(request: Request) {
 
     await assertCanAsk(user.id);
 
-    const document = await queryOne<{ id: string }>(
-      `SELECT id FROM documents WHERE id = $1 AND user_id = $2 AND status = 'ready'`,
-      [documentId, user.id],
-    );
-    if (!document) {
-      return NextResponse.json({ error: "This document is not ready for questions yet." }, { status: 404 });
+    if (!(await scopeAvailable(documentId, user.id))) {
+      return NextResponse.json(
+        {
+          error: documentId
+            ? "This document is not ready for questions yet."
+            : "Upload a document (and wait until it is Ready) before asking across your library.",
+        },
+        { status: 404 },
+      );
     }
 
     // Validate an existing chat and load recent turns as conversation memory.
@@ -136,9 +147,14 @@ export async function POST(request: Request) {
 
     // Follow-ups are rewritten into standalone queries before retrieval.
     const searchQuery = await rewriteQuery(message, history, upstream.signal);
-    const chunks = await retrieveChunks(documentId, searchQuery, 5, upstream.signal);
+    const chunks = await retrieveChunks(
+      documentId ? { documentId } : { userId: user.id },
+      searchQuery,
+      documentId ? 5 : 6,
+      upstream.signal,
+    );
     if (chunks.length === 0) {
-      return NextResponse.json({ error: "No indexed content found for this document." }, { status: 422 });
+      return NextResponse.json({ error: "No indexed content found to answer from." }, { status: 422 });
     }
 
     const encoder = new TextEncoder();
@@ -161,6 +177,7 @@ export async function POST(request: Request) {
             chunks,
             history,
             signal: upstream.signal,
+            multiDocument: documentId === null,
             onToken: (text) => send("token", { text }),
           });
 
@@ -179,7 +196,7 @@ export async function POST(request: Request) {
             send("error", { message: "The AI returned an empty answer. Try again." });
           }
         } catch (err) {
-          console.error("Chat generation failed", err);
+          log.error("chat.generation_failed", { userId: user.id, documentId, err });
           send("error", { message: publicErrorMessage(err, "Answer generation failed. Try again.") });
         } finally {
           if (open) {
@@ -205,7 +222,7 @@ export async function POST(request: Request) {
   }
 }
 
-async function createChat(userId: string, documentId: string, message: string): Promise<string> {
+async function createChat(userId: string, documentId: string | null, message: string): Promise<string> {
   const title = message.length > 80 ? `${message.slice(0, 77)}…` : message;
   const chat = await queryOne<{ id: string }>(
     `INSERT INTO chats (user_id, document_id, title) VALUES ($1, $2, $3) RETURNING id`,

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { queryOne } from "@/lib/db";
 import { storageReachable } from "@/lib/storage";
+import { freeQuota } from "@/lib/llm";
 
 /**
  * Liveness/readiness check. Returns only booleans (no error text or config).
@@ -18,5 +19,10 @@ export async function GET() {
     llmConfigured: Boolean(process.env.OPENROUTER_API_KEY || process.env.OPEN_ROUTER_API_KEY),
   };
   const ok = Object.values(checks).every(Boolean);
-  return NextResponse.json({ ok, checks }, { status: ok ? 200 : 503, headers: { "Cache-Control": "no-store" } });
+  // Informational: free-model requests left today (OpenRouter resets at 00:00 UTC).
+  const quota = checks.llmConfigured ? await freeQuota() : null;
+  return NextResponse.json(
+    { ok, checks, llmFreeRequestsRemainingToday: quota?.remaining ?? null },
+    { status: ok ? 200 : 503, headers: { "Cache-Control": "no-store" } },
+  );
 }

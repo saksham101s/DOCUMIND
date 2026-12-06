@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS documents (
   status TEXT NOT NULL DEFAULT 'queued', -- queued | processing | ready | error
   page_count INT,
   error_message TEXT,
+  summary TEXT,                 -- short overview generated at ingestion
+  suggested_questions JSONB,    -- string[] shown as starter prompts
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -29,6 +31,7 @@ CREATE TABLE IF NOT EXISTS document_chunks (
   embedding VECTOR(1024),
   chunk_index INT NOT NULL,
   page_number INT,
+  section TEXT,                 -- heading title for unpaged formats (DOCX)
   -- Full-text vector for hybrid (keyword + vector) retrieval.
   content_tsv tsvector GENERATED ALWAYS AS (to_tsvector('english', content)) STORED,
   created_at TIMESTAMPTZ DEFAULT NOW()

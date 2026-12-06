@@ -19,3 +19,13 @@ describe("extractText", () => {
     expect(result).toEqual({ text: "Hello\nworld", pages: null, pageCount: null });
   });
 });
+
+describe("extractText (DOCX sections)", () => {
+  it("returns heading-delimited sections for citation locators", async () => {
+    const result = await extractText(fixture("sections.docx"), "sections.docx");
+    expect(result.sections?.map((s) => s.title)).toEqual([null, "Safety", "Equipment", "Shipping cutoffs"]);
+    expect(result.sections?.[2]!.text).toContain("ZX-40");
+    expect(result.text).toContain("Gate C");
+    expect(result.pages).toBeNull();
+  });
+});

@@ -29,8 +29,10 @@ export default async function DocumentChatPage({ params }: PageProps) {
     id: string;
     filename: string;
     status: string;
+    summary: string | null;
+    suggested_questions: string[] | null;
   }>(
-    `SELECT id, filename, status FROM documents WHERE id = $1 AND user_id = $2`,
+    `SELECT id, filename, status, summary, suggested_questions FROM documents WHERE id = $1 AND user_id = $2`,
     [id, user.id],
   );
 
@@ -64,7 +66,12 @@ export default async function DocumentChatPage({ params }: PageProps) {
     <main className="flex min-h-screen flex-col bg-ink text-white">
       <DocumentHeader filename={document.filename} />
       <div className="flex min-h-0 flex-1 flex-col">
-        <ChatPanel documentId={document.id} documentName={displayName} />
+        <ChatPanel
+          documentId={document.id}
+          documentName={displayName}
+          summary={document.summary}
+          suggestedQuestions={document.suggested_questions}
+        />
       </div>
     </main>
   );

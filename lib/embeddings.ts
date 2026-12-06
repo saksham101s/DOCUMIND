@@ -1,4 +1,5 @@
 import { fetchWithRetry, UserFacingError } from "./http";
+import { log } from "./log";
 
 const VOYAGE_BASE = "https://api.voyageai.com/v1";
 const EMBED_MODEL = "voyage-3";
@@ -30,7 +31,7 @@ async function voyage<T>(path: string, body: unknown, signal?: AbortSignal): Pro
 
   if (!response.ok) {
     const text = await response.text().catch(() => "");
-    console.error(`Voyage ${path} failed (${response.status}): ${text.slice(0, 500)}`);
+    log.error("voyage.http_error", { path, status: response.status, body: text.slice(0, 500) });
     throw new UserFacingError(
       response.status === 429
         ? "The embedding service is busy. Try again in a minute."

@@ -10,6 +10,10 @@ type CitationTagProps = {
   index?: number;
   /** When set, offers a link to open the original file at this page. */
   documentId?: string;
+  /** Heading title (DOCX) shown when there is no page number. */
+  section?: string | null;
+  /** Document name, shown in library chats. */
+  filename?: string;
 };
 
 /** Interactive citation tag pill with source excerpt popover modal. */
@@ -19,12 +23,17 @@ export default function CitationTag({
   chunkId,
   index,
   documentId,
+  section,
+  filename,
 }: CitationTagProps) {
   const [isOpen, setIsOpen] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
 
   const prefix = index != null ? `[${index}] ` : "";
-  const label = `${prefix}${pageNumber != null ? `page ${pageNumber}` : "source"}`;
+  const shortName = filename ? filename.replace(/\.[^.]+$/, "").slice(0, 24) : null;
+  const locator =
+    pageNumber != null ? `page ${pageNumber}` : section ? section.slice(0, 32) : "source";
+  const label = `${prefix}${shortName ? `${shortName} · ` : ""}${locator}`;
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -82,6 +91,14 @@ export default function CitationTag({
               </span>
             )}
           </div>
+
+          {(filename || section) && (
+            <p className="mb-2 text-[11px] text-muted">
+              {filename && <span className="text-paper">{filename}</span>}
+              {filename && section && " · "}
+              {section && <span>Section: {section}</span>}
+            </p>
+          )}
 
           <div className="text-xs text-paper/90 leading-relaxed font-sans max-h-48 overflow-y-auto pr-1 bg-ink/40 p-2.5 rounded-lg border border-white/5 italic">
             &ldquo;{excerpt || "Source excerpt available in document vector index."}&rdquo;

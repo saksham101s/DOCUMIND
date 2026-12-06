@@ -10,6 +10,7 @@ export type DocumentSummary = {
   status: string;
   page_count: number | null;
   error_message: string | null;
+  summary?: string | null;
   created_at: string;
 };
 
@@ -113,6 +114,10 @@ export default function DocumentCard({ document, onChanged }: DocumentCardProps)
             {formatRelativeTime(document.created_at)}
           </span>
         </div>
+
+        {document.status === "ready" && document.summary && (
+          <p className="mt-4 line-clamp-3 text-xs leading-relaxed text-paper/70">{document.summary}</p>
+        )}
 
         {document.status === "error" && document.error_message && (
           <p className="mt-3 rounded-lg bg-red-500/10 p-2.5 text-xs text-red-400 border border-red-500/20">

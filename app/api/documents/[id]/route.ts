@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { log } from "@/lib/log";
 import { handleApiError, isUuid } from "@/lib/api";
 import { requireDbUser } from "@/lib/auth";
 import { query, queryOne } from "@/lib/db";
@@ -16,7 +17,7 @@ export async function GET(_request: Request, context: RouteContext) {
     if (!isUuid(id)) return notFound();
 
     const document = await queryOne<DocumentRow>(
-      `SELECT id, filename, status, page_count, error_message, created_at
+      `SELECT id, filename, status, page_count, error_message, summary, created_at
        FROM documents WHERE id = $1 AND user_id = $2`,
       [id, user.id],
     );
@@ -40,7 +41,7 @@ export async function DELETE(_request: Request, context: RouteContext) {
     if (!document) return notFound();
 
     // Storage cleanup is best-effort — never block deleting the DB row on it.
-    await deleteDocumentFiles(user.id, id).catch((err) => console.error("Storage cleanup failed", err));
+    await deleteDocumentFiles(user.id, id).catch((err) => log.warn("storage.cleanup_failed", { documentId: id, err }));
     await query(`DELETE FROM documents WHERE id = $1 AND user_id = $2`, [id, user.id]);
 
     return NextResponse.json({ ok: true });

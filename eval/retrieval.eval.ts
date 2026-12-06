@@ -65,7 +65,7 @@ describe("retrieval quality", () => {
     let hits = 0;
     for (const [i, c] of golden.cases.entries()) {
       if (i > 0 && PACE_MS) await sleep(PACE_MS);
-      const chunks = await retrieveChunks(documentId, c.q, golden.topK);
+      const chunks = await retrieveChunks({ documentId }, c.q, golden.topK);
       const rank = chunks.findIndex((ch) => ch.content.includes(c.expect));
       if (rank >= 0) hits++;
       console.log(`${rank >= 0 ? "HIT " : "MISS"} rank=${rank >= 0 ? rank + 1 : "-"}  ${c.q}`);
@@ -78,7 +78,7 @@ describe("retrieval quality", () => {
   it.runIf(process.env.EVAL_LLM === "1")("answers with citations", async () => {
     const c = golden.cases[0]!;
     if (PACE_MS) await sleep(PACE_MS);
-    const chunks = await retrieveChunks(documentId, c.q, golden.topK);
+    const chunks = await retrieveChunks({ documentId }, c.q, golden.topK);
     let streamed = "";
     const result = await streamGroundedAnswer({ question: c.q, chunks, onToken: (t) => (streamed += t) });
     console.log(`answer: ${result.content}`);

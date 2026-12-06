@@ -3,20 +3,18 @@ import { handleApiError, isUuid } from "@/lib/api";
 import { requireDbUser } from "@/lib/auth";
 import { query } from "@/lib/db";
 
-type RouteContext = { params: Promise<{ id: string }> };
-
-/** List the user's chats for one document, newest first. */
-export async function GET(_request: Request, context: RouteContext) {
+/** List the user's chats for one document (?documentId=) or library chats (no param), newest first. */
+export async function GET(request: Request) {
   try {
     const user = await requireDbUser();
-    const { id } = await context.params;
-    if (!isUuid(id)) return NextResponse.json({ chats: [] });
+    const documentId = new URL(request.url).searchParams.get("documentId");
+    if (documentId !== null && !isUuid(documentId)) return NextResponse.json({ chats: [] });
 
     const chats = await query<{ id: string; title: string | null; created_at: string }>(
       `SELECT id, title, created_at FROM chats
-       WHERE document_id = $1 AND user_id = $2
+       WHERE document_id IS NOT DISTINCT FROM $1::uuid AND user_id = $2
        ORDER BY created_at DESC LIMIT 50`,
-      [id, user.id],
+      [documentId, user.id],
     );
     return NextResponse.json({ chats });
   } catch (err) {

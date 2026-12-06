@@ -10,6 +10,9 @@ export type Citation = {
   ref?: number;
   chunk_id: string;
   page_number: number | null;
+  section?: string | null;
+  document_id?: string;
+  filename?: string;
   excerpt: string;
 };
 
@@ -23,9 +26,19 @@ export type ChatMessage = {
 type ChatSummary = { id: string; title: string | null; created_at: string };
 
 type ChatPanelProps = {
-  documentId: string;
+  /** null = library chat across all of the user's ready documents. */
+  documentId: string | null;
   documentName: string;
+  summary?: string | null;
+  suggestedQuestions?: string[] | null;
 };
+
+const LIBRARY_PROMPTS = [
+  "What topics do my documents cover?",
+  "Compare what my documents say about the same subject.",
+  "Which document mentions deadlines or dates?",
+  "Summarize the most important facts across my documents.",
+];
 
 const STARTER_PROMPTS = [
   "Summarize the main points of this document.",
@@ -34,7 +47,13 @@ const STARTER_PROMPTS = [
   "Explain any key terms defined in the text.",
 ];
 
-export default function ChatPanel({ documentId, documentName }: ChatPanelProps) {
+export default function ChatPanel({ documentId, documentName, summary, suggestedQuestions }: ChatPanelProps) {
+  const isLibrary = documentId === null;
+  const starters = suggestedQuestions?.length
+    ? suggestedQuestions
+    : isLibrary
+      ? LIBRARY_PROMPTS
+      : STARTER_PROMPTS;
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [chatId, setChatId] = useState<string | null>(null);
   const [chats, setChats] = useState<ChatSummary[]>([]);
@@ -53,7 +72,7 @@ export default function ChatPanel({ documentId, documentName }: ChatPanelProps) 
 
   const refreshChats = useCallback(async () => {
     try {
-      const res = await fetch(`/api/documents/${documentId}/chats`);
+      const res = await fetch(documentId ? `/api/chats?documentId=${documentId}` : "/api/chats");
       if (res.ok) setChats((await res.json()).chats ?? []);
     } catch {
       // non-critical
@@ -65,7 +84,7 @@ export default function ChatPanel({ documentId, documentName }: ChatPanelProps) 
       setLoadingHistory(true);
       setError(null);
       try {
-        const qs = new URLSearchParams({ documentId });
+        const qs = new URLSearchParams(documentId ? { documentId } : {});
         if (targetChatId) qs.set("chatId", targetChatId);
         const res = await fetch(`/api/chat?${qs}`);
         const data = await res.json();
@@ -208,7 +227,12 @@ export default function ChatPanel({ documentId, documentName }: ChatPanelProps) 
     const markdown = messages
       .map((m) => {
         const cites = (m.citations ?? [])
-          .map((c) => `- [${c.ref ?? "?"}] page ${c.page_number ?? "?"}: ${c.excerpt}`)
+          .map((c) => {
+            const where = [c.filename, c.page_number != null ? `page ${c.page_number}` : null, c.section]
+              .filter(Boolean)
+              .join(", ");
+            return `- [${c.ref ?? "?"}] ${where || "source"}: ${c.excerpt}`;
+          })
           .join("\n");
         return `### ${m.role === "user" ? "Question" : "DocuMind answer"}\n\n${m.content}\n${cites ? `\n**Sources**\n${cites}\n` : ""}`;
       })
@@ -254,14 +278,16 @@ export default function ChatPanel({ documentId, documentName }: ChatPanelProps) 
           )}
         </div>
         <div className="flex items-center gap-4">
-          <a
-            href={`/api/documents/${documentId}/file`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-mono-label text-[10px] uppercase text-muted hover:text-white"
-          >
-            View original ↗
-          </a>
+          {documentId && (
+            <a
+              href={`/api/documents/${documentId}/file`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-mono-label text-[10px] uppercase text-muted hover:text-white"
+            >
+              View original ↗
+            </a>
+          )}
           {messages.length > 0 && (
             <button
               onClick={exportChat}
@@ -286,14 +312,22 @@ export default function ChatPanel({ documentId, documentName }: ChatPanelProps) 
             <h2 className="font-display text-2xl text-white">
               Ask anything about <span className="highlight-mark">{documentName}</span>
             </h2>
+            {summary ? (
+              <p className="mt-4 rounded-xl border border-white/10 bg-ink-soft/40 p-4 text-left text-sm text-paper/90 leading-relaxed">
+                <span className="mb-1 block font-mono-label text-[10px] uppercase text-marker">Overview</span>
+                {summary}
+              </p>
+            ) : null}
             <p className="mt-3 text-sm text-muted leading-relaxed">
-              Answers come only from this document, with citations you can check. Follow-up questions remember the
-              conversation.
+              {isLibrary
+                ? "Answers draw on all of your ready documents and name the document each fact comes from."
+                : "Answers come only from this document, with citations you can check."}{" "}
+              Follow-up questions remember the conversation.
             </p>
             <div className="mt-8">
               <p className="font-mono-label text-[10px] uppercase text-muted tracking-wider mb-3">Suggested questions</p>
               <div className="grid gap-2 sm:grid-cols-2 text-left">
-                {STARTER_PROMPTS.map((prompt) => (
+                {starters.map((prompt) => (
                   <button
                     key={prompt}
                     onClick={() => sendMessage(prompt)}
@@ -353,9 +387,11 @@ export default function ChatPanel({ documentId, documentName }: ChatPanelProps) 
                         key={c.chunk_id}
                         index={c.ref}
                         pageNumber={c.page_number}
+                        section={c.section}
+                        filename={isLibrary ? c.filename : undefined}
                         excerpt={c.excerpt}
                         chunkId={c.chunk_id}
-                        documentId={documentId}
+                        documentId={c.document_id ?? documentId ?? undefined}
                       />
                     ))}
                   </div>

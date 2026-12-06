@@ -1,4 +1,5 @@
 import { after, NextResponse } from "next/server";
+import { log } from "@/lib/log";
 import { handleApiError, isUuid } from "@/lib/api";
 import { requireDbUser } from "@/lib/auth";
 import { queryOne } from "@/lib/db";
@@ -38,7 +39,7 @@ export async function POST(_request: Request, context: RouteContext) {
         const buffer = await downloadDocumentFile(user.id, id);
         await processDocument(id, buffer, document.filename);
       } catch (err) {
-        console.error("Reprocess failed", err);
+        log.error("ingest.reprocess_failed", { documentId: id, err });
         await queryOne(
           `UPDATE documents SET status = 'error', error_message = $2 WHERE id = $1`,
           [id, "The original file could not be loaded. Delete and upload it again."],

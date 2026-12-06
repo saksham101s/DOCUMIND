@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { log } from "./log";
 import { AuthError } from "./auth";
 import { UserFacingError } from "./http";
 
@@ -10,7 +11,7 @@ export function handleApiError(err: unknown, fallback = "Something went wrong. T
   if (err instanceof UserFacingError) {
     return NextResponse.json({ error: err.message }, { status: err.status });
   }
-  console.error(err);
+  log.error("api.unhandled_error", { err });
   return NextResponse.json({ error: fallback }, { status: 500 });
 }
 
