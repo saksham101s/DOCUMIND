@@ -1,9 +1,12 @@
 import mammoth from "mammoth";
+import type { Section } from "./chunking";
 
 export type ExtractedDocument = {
   text: string;
   pages: string[] | null;
   pageCount: number | null;
+  /** Heading-delimited sections (DOCX), used as citation locators. */
+  sections?: Section[] | null;
 };
 
 const ALLOWED_TYPES = {
@@ -25,6 +28,23 @@ export function isAllowedFile(filename: string, mimeType: string): boolean {
   if (!ext) return false;
   const allowed = ALLOWED_TYPES[ext] as readonly string[];
   return allowed.includes(mimeType) || mimeType === "application/octet-stream";
+}
+
+/**
+ * Check the file's leading bytes match its extension (a renamed binary
+ * shouldn't reach the parsers). TXT: no NUL bytes in the first 8KB.
+ */
+export function hasValidSignature(buffer: Buffer, filename: string): boolean {
+  switch (getExtension(filename)) {
+    case "pdf":
+      return buffer.subarray(0, 1024).includes("%PDF-");
+    case "docx":
+      return buffer.length > 4 && buffer.readUInt32BE(0) === 0x504b0304; // "PK\x03\x04" (zip)
+    case "txt":
+      return !buffer.subarray(0, 8192).includes(0);
+    default:
+      return false;
+  }
 }
 
 /** Extract plain text (and page splits when available) from uploaded bytes. */
@@ -53,9 +73,44 @@ async function extractTxt(buffer: Buffer): Promise<ExtractedDocument> {
 }
 
 async function extractDocx(buffer: Buffer): Promise<ExtractedDocument> {
-  const result = await mammoth.extractRawText({ buffer });
-  const text = result.value.trim();
-  return { text, pages: null, pageCount: null };
+  const { value: html } = await mammoth.convertToHtml({ buffer });
+  const sections = sectionsFromHtml(html);
+  const text = sections.map((sec) => (sec.title ? `${sec.title}\n\n${sec.text}` : sec.text)).join("\n\n").trim();
+  return { text, pages: null, pageCount: null, sections: sections.length > 1 ? sections : null };
+}
+
+/**
+ * Split mammoth's HTML at h1–h3 headings into sections of plain text.
+ * Each section's text starts with its heading so the heading is searchable.
+ */
+export function sectionsFromHtml(html: string): Section[] {
+  const sections: Section[] = [];
+  let current: Section = { title: null, text: "" };
+  const blocks = html.match(/<(h[1-6]|p|li|tr|td|th|pre|blockquote)[^>]*>[\s\S]*?<\/\1>/g) ?? [];
+  for (const block of blocks) {
+    const tag = block.slice(1, 3).toLowerCase();
+    const text = decodeEntities(block.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+    if (!text) continue;
+    if (/^h[1-3]$/.test(tag)) {
+      if (current.text.trim() || current.title) sections.push(current);
+      current = { title: text.slice(0, 200), text: `${text}\n\n` };
+    } else {
+      current.text += `${text}\n\n`;
+    }
+  }
+  if (current.text.trim()) sections.push(current);
+  return sections.map((sec) => ({ ...sec, text: sec.text.trim() })).filter((sec) => sec.text);
+}
+
+function decodeEntities(text: string): string {
+  return text
+    .replace(/&nbsp;/g, " ")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&amp;/g, "&");
 }
 
 async function extractPdf(buffer: Buffer): Promise<ExtractedDocument> {
@@ -85,7 +140,9 @@ async function extractPdf(buffer: Buffer): Promise<ExtractedDocument> {
         null;
 
       return {
-        text: fullText,
+        // Build text from the pages: v2's `text` also contains "-- 1 of N --"
+        // separators, which would make an image-only PDF look like it has text.
+        text: pageParts ? pageParts.join("\n\n").trim() : fullText,
         pages: pageParts,
         pageCount: textResult.total || pageParts?.length || null,
       };

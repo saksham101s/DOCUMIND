@@ -1,4 +1,19 @@
-import { Pool, type QueryResultRow } from "pg";
+import fs from "fs";
+import { Pool, type QueryResultRow, type PoolConfig } from "pg";
+
+/**
+ * SSL for cloud hosts. With DATABASE_SSL_CA (PEM text, or a path to a .crt/.pem
+ * file — e.g. Supabase's "SSL certificate" download) the server certificate is
+ * verified. Without it we encrypt but don't verify (Supabase pooler default).
+ */
+function sslConfig(remote: boolean): PoolConfig["ssl"] {
+  const ca = process.env.DATABASE_SSL_CA;
+  if (ca) {
+    const pem = ca.includes("BEGIN CERTIFICATE") ? ca.replace(/\\n/g, "\n") : fs.readFileSync(ca, "utf8");
+    return { ca: pem, rejectUnauthorized: true };
+  }
+  return remote ? { rejectUnauthorized: false } : undefined;
+}
 
 let pool: Pool | null = null;
 
@@ -36,7 +51,7 @@ export function getPool(): Pool {
       const lastAt = connectionString.lastIndexOf("@");
       const userPassPart = connectionString.substring(0, lastAt);
       const hostPart = connectionString.substring(lastAt);
-      
+
       const colonIndex = userPassPart.indexOf(":", userPassPart.indexOf("://") + 3);
       if (colonIndex !== -1) {
         const protocolAndUser = userPassPart.substring(0, colonIndex + 1);
@@ -58,10 +73,26 @@ export function getPool(): Pool {
       connectionString,
       max: 10,
       connectionTimeoutMillis: 10000,
-      ssl: isRemote ? { rejectUnauthorized: false } : undefined,
+      ssl: sslConfig(isRemote),
     });
   }
   return pool;
+}
+
+/**
+ * The Supabase pooler occasionally takes >10s to accept a cold connection.
+ * Retry once, but only when *connecting* timed out — the query was never sent,
+ * so it cannot run twice.
+ */
+async function queryWithConnectRetry<T extends QueryResultRow>(text: string, params?: unknown[]) {
+  try {
+    return await getPool().query<T>(text, params);
+  } catch (err) {
+    if (err instanceof Error && err.message.includes("due to connection timeout")) {
+      return await getPool().query<T>(text, params);
+    }
+    throw err;
+  }
 }
 
 export async function query<T extends QueryResultRow = QueryResultRow>(
@@ -69,7 +100,7 @@ export async function query<T extends QueryResultRow = QueryResultRow>(
   params?: unknown[],
 ): Promise<T[]> {
   try {
-    const result = await getPool().query<T>(text, params);
+    const result = await queryWithConnectRetry<T>(text, params);
     return result.rows;
   } catch (caught) {
     const err = caught as { code?: string; message?: string } | undefined;

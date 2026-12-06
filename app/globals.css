@@ -1,87 +1,163 @@
 @import "tailwindcss";
-@config "../tailwind.config.ts";
 
-:root {
-  --ink: #12151c;
-  --ink-soft: #1a1e29;
-  --paper: #f3eee2;
-  --paper-line: #ded6c2;
-  --marker: #d7f26d;
-  --rule: #7c8cf8;
-  --muted: #8b92a3;
-  --ink-on-paper: #1e2430;
+/*
+ * DocuMind design tokens — refined dark, monochrome accent.
+ * To change the accent, edit --color-accent / --color-accent-fg only.
+ */
+@theme {
+  --color-bg: #0a0a0b;
+  --color-bg-sunken: #070708;
+  --color-surface: #111113;
+  --color-surface-2: #17171a;
+  --color-surface-3: #1e1e22;
+  --color-line: #26262b;
+  --color-line-soft: #1b1b1f;
+  --color-fg: #ededef;
+  --color-fg-2: #a1a1aa;
+  --color-fg-3: #6e6e77;
+  --color-accent: #ededef;
+  --color-accent-fg: #0a0a0b;
+  --color-ok: #4ade80;
+  --color-warn: #f5b84a;
+  --color-bad: #f87171;
+
+  /* workspace colours (dots only) */
+  --color-ws-gray: #8b8b94;
+  --color-ws-blue: #6ea8fe;
+  --color-ws-violet: #a78bfa;
+  --color-ws-green: #4ade80;
+  --color-ws-amber: #f5b84a;
+  --color-ws-rose: #fb7185;
+
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, monospace;
+
+  --ease-out-soft: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  --animate-enter: enter 220ms var(--ease-out-soft) both;
+  --animate-fade: fade 160ms ease-out both;
+  --animate-pop: pop 160ms var(--ease-out-soft) both;
+  --animate-shimmer: shimmer 1.6s linear infinite;
+  --animate-caret: caret 1s steps(1) infinite;
+  --animate-pulse-soft: pulse-soft 1.6s ease-in-out infinite;
+  --animate-cite-flash: cite-flash 1.6s ease-out both;
 }
 
-@theme {
-  --color-ink: #12151c;
-  --color-ink-soft: #1a1e29;
-  --color-paper: #f3eee2;
-  --color-paper-line: #ded6c2;
-  --color-marker: #d7f26d;
-  --color-rule: #7c8cf8;
-  --color-muted: #8b92a3;
-  --color-ink-on-paper: #1e2430;
-
-  --font-display: var(--font-fraunces), serif;
-  --font-sans: var(--font-inter), sans-serif;
-  --font-mono-label: var(--font-mono), monospace;
+@keyframes enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes pop {
+  from { opacity: 0; transform: translateY(4px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+@keyframes caret {
+  50% { opacity: 0; }
+}
+@keyframes pulse-soft {
+  50% { opacity: 0.35; }
+}
+@keyframes cite-flash {
+  0% { background-color: rgb(255 255 255 / 0.22); }
+  100% { background-color: rgb(255 255 255 / 0.07); }
 }
 
 html {
-  scroll-behavior: smooth;
-  background-color: #12151c;
+  background-color: var(--color-bg);
+  color-scheme: dark;
 }
 
 body {
-  background-color: #12151c;
-  color: #eae7de;
-  font-family: var(--font-inter), sans-serif;
+  background-color: var(--color-bg);
+  color: var(--color-fg);
+  font-feature-settings: "cv11", "ss01", "ss03";
+  text-rendering: optimizeLegibility;
 }
 
-.font-mono-label {
-  font-family: var(--font-mono), monospace;
-  letter-spacing: 0.08em;
+::selection {
+  background: rgb(255 255 255 / 0.18);
+  color: #fff;
 }
 
-.font-display {
-  font-family: var(--font-fraunces), serif;
+/* Visible, consistent keyboard focus everywhere. */
+:focus-visible {
+  outline: 2px solid rgb(237 237 239 / 0.7);
+  outline-offset: 2px;
+  border-radius: 6px;
 }
 
-@keyframes highlight-sweep {
-  from {
-    transform: scaleX(0);
-  }
-  to {
-    transform: scaleX(1);
-  }
+/* Thin, quiet scrollbars. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #2a2a30 transparent;
 }
 
-.highlight-mark {
-  position: relative;
-  display: inline-block;
+.skeleton {
+  background: linear-gradient(90deg, #151518 0%, #1d1d21 50%, #151518 100%);
+  background-size: 200% 100%;
+  animation: var(--animate-shimmer);
+  border-radius: 6px;
 }
 
-.highlight-mark::before {
-  content: "";
-  position: absolute;
-  left: -0.15em;
-  right: -0.15em;
-  bottom: 0.06em;
-  height: 0.34em;
-  background: var(--marker);
-  transform-origin: left;
-  animation: highlight-sweep 0.6s cubic-bezier(0.65, 0, 0.35, 1) 0.4s both;
-  z-index: -1;
-  border-radius: 2px;
+/* Welcome page scroll reveal (toggled by <Reveal>). */
+.reveal {
+  opacity: 0;
+  transform: translateY(12px);
+  transition: opacity 600ms var(--ease-out-soft), transform 600ms var(--ease-out-soft);
+}
+.reveal.is-visible {
+  opacity: 1;
+  transform: none;
 }
 
-.dash-connector {
-  border-left: 1.5px dashed var(--paper-line);
+/* Passage highlighted from a citation in the reader. */
+.passage-active {
+  background-color: rgb(255 255 255 / 0.07);
+  box-shadow: inset 2px 0 0 var(--color-fg);
+  animation: var(--animate-cite-flash);
 }
+
+/* Markdown answers */
+.markdown-body { line-height: 1.7; }
+.markdown-body > * + * { margin-top: 0.7rem; }
+.markdown-body ul { list-style: disc; padding-left: 1.15rem; }
+.markdown-body ol { list-style: decimal; padding-left: 1.15rem; }
+.markdown-body li + li { margin-top: 0.2rem; }
+.markdown-body li::marker { color: var(--color-fg-3); }
+.markdown-body strong { font-weight: 600; color: var(--color-fg); }
+.markdown-body h1, .markdown-body h2, .markdown-body h3 { font-weight: 600; color: var(--color-fg); letter-spacing: -0.01em; }
+.markdown-body h1 { font-size: 1.05rem; }
+.markdown-body h2 { font-size: 1rem; }
+.markdown-body a { text-decoration: underline; text-underline-offset: 2px; }
+.markdown-body code { font-family: var(--font-mono); font-size: 0.85em; background: var(--color-surface-3); padding: 0.1rem 0.3rem; border-radius: 4px; }
+.markdown-body pre { background: var(--color-bg-sunken); border: 1px solid var(--color-line-soft); padding: 0.75rem; border-radius: 8px; overflow-x: auto; }
+.markdown-body pre code { background: none; padding: 0; }
+.markdown-body blockquote { border-left: 2px solid var(--color-line); padding-left: 0.75rem; color: var(--color-fg-2); }
+.markdown-body table { width: 100%; border-collapse: collapse; font-size: 0.85em; display: block; overflow-x: auto; }
+.markdown-body th, .markdown-body td { border: 1px solid var(--color-line); padding: 0.35rem 0.6rem; text-align: left; }
+.markdown-body th { background: var(--color-surface-2); font-weight: 500; }
 
 @media (prefers-reduced-motion: reduce) {
-  .highlight-mark::before {
-    animation: none;
-    transform: scaleX(1);
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
   }
+  .reveal { opacity: 1; transform: none; }
+}
+
+/* Text fields show focus on their own container border instead. */
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: none;
 }
