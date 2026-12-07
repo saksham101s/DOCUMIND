@@ -11,11 +11,11 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-1A1D23)
 ![pgvector](https://img.shields.io/badge/pgvector-hybrid%20search-1A1D23)
 
-[How an answer is made](#how-an-answer-is-made) · [Does it work?](#does-it-work) · [Screenshots](#screenshots) · [Running it yourself](#running-it-yourself) · [Architecture](./ARCHITECTURE.md)
+[**Live site**](https://documind-chi-peach.vercel.app) · [**Try the demo**](https://documind-chi-peach.vercel.app/demo) (no sign-in) · [How an answer is made](#how-an-answer-is-made) · [Does it work?](#does-it-work) · [Self-hosting](#running-it-yourself)
 
 <img src="./docs/images/demo.gif" width="720" alt="The DocuMind demo: two files are uploaded into an Onboarding workspace, a question about paid leave gets a cited answer, clicking citation 1 scrolls the PDF to the highlighted passage, and a question across the whole workspace cites both files" />
 
-<sub>The built-in demo at <code>/demo</code>: upload, ask, click a citation to jump to the passage, then ask across a whole workspace. Scripted, so it needs no account and no API keys.</sub>
+<sub>The <a href="https://documind-chi-peach.vercel.app/demo">live demo</a>: upload, ask, click a citation to jump to the passage, then ask across a whole workspace. Scripted, so it needs no account and no API keys.</sub>
 
 </div>
 
