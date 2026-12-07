@@ -23,6 +23,11 @@
   the default, and chat can be scoped to a workspace. The document page is a split reader + chat; citations
   scroll to the highlighted passage. Design spec: `docs/superpowers/specs/2026-12-06-redesign-workspaces-design.md`.
 
+- **Repo polish (2026-12-07):** README rewritten in the same layout as Argus (centred header, badges, demo GIF,
+  Why / How an answer is made / Does it work? / Screenshots / Features / Engineering notes / Stack / Status).
+  GIF and screenshots in `docs/images/`, recorded from the scripted `/demo` and the welcome page.
+  Added LICENSE (MIT), CONTRIBUTING.md, SECURITY.md. No code changes.
+
 ## How to run / verify
 ```bash
 npm install
