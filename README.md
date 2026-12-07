@@ -36,17 +36,17 @@ the file it came from.
 
 ```mermaid
 flowchart LR
-  U[Upload<br/>PDF · DOCX · TXT] -->|size, type,<br/>magic bytes| S[(Private storage)]
-  U -->|202, then after()| X[Extract<br/>pdf-parse · mammoth · OCR]
-  X --> CH[Chunk<br/>~500 tokens per page / section]
-  CH --> E[Voyage embeddings]
-  E --> DB[(Postgres + pgvector<br/>+ full-text index)]
-  Q[Question] --> RW[Rewrite follow-up<br/>into a standalone query]
-  RW --> H[Hybrid search<br/>vector ∪ full-text, RRF]
+  U["Upload<br/>PDF · DOCX · TXT"] -->|"size, type,<br/>magic bytes"| S[("Private storage")]
+  U -->|"202, then after()"| X["Extract<br/>pdf-parse · mammoth · OCR"]
+  X --> CH["Chunk<br/>~500 tokens per page / section"]
+  CH --> E["Voyage embeddings"]
+  E --> DB[("Postgres + pgvector<br/>+ full-text index")]
+  Q["Question"] --> RW["Rewrite follow-up<br/>into a standalone query"]
+  RW --> H["Hybrid search<br/>vector ∪ full-text, RRF"]
   DB --> H
-  H --> RR[Voyage rerank<br/>top 5–6]
-  RR --> L[LLM via OpenRouter<br/>numbered excerpts]
-  L -->|SSE| A[Answer with 1 2 3<br/>citations]
+  H --> RR["Voyage rerank<br/>top 5–6"]
+  RR --> L["LLM via OpenRouter<br/>numbered excerpts"]
+  L -->|"SSE"| A["Answer with<br/>numbered citations"]
 ```
 
 1. **Upload** — the file is checked (size, type and file signature), stored in a
